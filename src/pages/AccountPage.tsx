@@ -588,7 +588,7 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
             <div className="space-y-6">
               <h2 className="font-display text-3xl">{t('Recently Viewed', 'بازدیدهای اخیر')}</h2>
               {recentProducts.length === 0 ? (
-                <p className="text-sm text-[#585B60]">{t('No recently viewed editions.', 'موردی ثبت نشده است.')}</p>
+                <p className="text-sm text-[#55585E]">{t('No recently viewed items yet.', 'هنوز محصولی مشاهده نشده است.')}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                   {recentProducts.map((p) => (

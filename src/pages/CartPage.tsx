@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Minus, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { GIFT_WRAP_CENTS, SHIPPING_METHODS } from '../shared/catalog';
 import { useStore } from '../store/useStore';
-import { SHIPPING_METHODS } from '../shared/catalog';
 import type { ShippingMethod } from '../types/commerce';
 import { ProductVisual } from '../components/ProductVisual';
 import { SeoHead } from '../components/SeoHead';
@@ -244,7 +244,7 @@ export function CartPage() {
               onChange={(e) => setGiftWrap(e.target.checked)}
               className="accent-[#C8102E]"
             />
-            <span>{t('Linen gift wrap', 'بسته‌بندی هدیه')} ({money(1500)})</span>
+            <span>{t('Signature Arsenal gift box', 'جعبه هدیه اختصاصی آرسنال')} ({money(GIFT_WRAP_CENTS)})</span>
           </label>
 
           <dl className="space-y-2 text-sm border-t border-[#E2E3E0] pt-4">
@@ -260,7 +260,7 @@ export function CartPage() {
             )}
             {quote.giftWrapCents > 0 && (
               <div className="flex justify-between text-[#585B60]">
-                <dt>{t('Gift wrap', 'بسته‌بندی هدیه')}</dt>
+                <dt>{t('Gift box', 'جعبه هدیه')}</dt>
                 <dd className="font-mono-num">{money(quote.giftWrapCents)}</dd>
               </div>
             )}

@@ -1,15 +1,277 @@
-import { useState } from 'react';
-import { ArrowLeft, ArrowRight, MessageSquare, Phone, Search } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  MessageSquare,
+  Phone,
+  Plus,
+  Search,
+} from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { CATEGORIES, CREATOR_INFO, HERO_IMAGE_URL } from '../shared/catalog';
+import type { CategoryId, CmsHomepageData } from '../types/commerce';
+import {
+  AnimatedNumber,
+  EASE_OUT_EXPO,
+  Reveal,
+  SPRING_SNAPPY,
+  SpotlightBox,
+} from '../components/MotionPrimitives';
 import { ProductCard } from '../components/ProductCard';
+import { ProductVisual } from '../components/ProductVisual';
 import { SeoHead } from '../components/SeoHead';
 
+const SHOWCASE_IDS = ['ars-j01-home-jersey', 'ars-f01-highbury-runner', 'ars-s01-burgundy-hoodie'];
+
+function HeroSection({
+  cms,
+  locale,
+  isRtl,
+  totalSkuCount,
+  onNavigate,
+  onOpenSearch,
+  onOpenConcierge,
+  t,
+}: {
+  cms: CmsHomepageData;
+  locale: 'en' | 'fa';
+  isRtl: boolean;
+  totalSkuCount: number;
+  onNavigate: (to: string) => void;
+  onOpenSearch: () => void;
+  onOpenConcierge: () => void;
+  t: (en: string, fa: string) => string;
+}) {
+  const heroRef = useRef<HTMLElement>(null);
+  const reduced = useReducedMotion();
+  const { scrollYProgress } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const heroImgY = useTransform(scrollYProgress, [0, 1], ['-3%', '6%']);
+  const heroImgScale = useTransform(scrollYProgress, [0, 1], [1.08, 1.15]);
+  const DirArrow = isRtl ? ArrowLeft : ArrowRight;
+
+  return (
+    <section
+      ref={heroRef}
+      className="relative bg-[#0A0B0D] text-[#F8F8F6] overflow-hidden border-b border-white/10"
+    >
+      <div aria-hidden="true" className="absolute inset-0 bg-grid-dark pointer-events-none" />
+      <div aria-hidden="true" className="absolute inset-0 hero-atmosphere pointer-events-none" />
+
+      <div className="relative z-10 max-w-[1440px] mx-auto border-x border-white/10">
+        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+          <div className="lg:col-span-5 px-5 sm:px-8 lg:px-10 py-10 sm:py-14 lg:py-16 flex flex-col justify-between gap-10 border-b lg:border-b-0 lg:border-e border-white/10">
+            <div className="space-y-6">
+              <motion.p
+                initial={reduced ? false : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+                className="text-xs font-medium text-[#F0566F] tracking-wide"
+              >
+                {t('North London · Tehran · Matchday 26', 'شمال لندن · تهران · کلکسیون فصل ۲۶')}
+              </motion.p>
+
+              <motion.h1
+                initial={reduced ? false : { opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6, delay: 0.06, ease: EASE_OUT_EXPO }}
+                className={`font-display text-[clamp(2.45rem,4.4vw,4.35rem)] font-bold text-white text-balance ${
+                  locale === 'fa' ? 'leading-[1.18]' : 'leading-[0.99] tracking-tight uppercase'
+                }`}
+              >
+                {locale === 'fa' ? cms.heroTitleFa : cms.heroTitleEn}
+              </motion.h1>
+
+              <motion.p
+                initial={reduced ? false : { opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.55, delay: 0.14, ease: EASE_OUT_EXPO }}
+                className="text-sm md:text-[15px] text-[#B4B8C0] leading-relaxed max-w-md"
+              >
+                {locale === 'fa' ? cms.heroSubtitleFa : cms.heroSubtitleEn}
+              </motion.p>
+
+              <motion.div
+                initial={reduced ? false : { opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.5, delay: 0.22, ease: EASE_OUT_EXPO }}
+                className="pt-2 flex flex-wrap items-center gap-3"
+              >
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => onNavigate('/shop')}
+                  className="group inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] transition-colors whitespace-nowrap"
+                >
+                  <span>{locale === 'fa' ? cms.heroCtaFa : cms.heroCtaEn}</span>
+                  <DirArrow className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1 rtl:group-hover:-translate-x-1" />
+                </motion.button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/shop?category=footwear')}
+                  className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-medium border border-white/20 text-white hover:border-white hover:bg-white/[0.06] transition-colors whitespace-nowrap"
+                >
+                  <span>{t('Footwear', 'کفش و کتانی')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenConcierge}
+                  className="inline-flex items-center gap-2 px-2 py-3 text-xs font-medium text-[#C8CCD4] hover:text-white transition-colors whitespace-nowrap"
+                >
+                  <MessageSquare className="w-4 h-4 text-[#F0566F]" />
+                  <span>{t('Ask Stylist', 'مشاوره استایل')}</span>
+                </button>
+              </motion.div>
+            </div>
+
+            <motion.div
+              initial={reduced ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.55, delay: 0.3, ease: EASE_OUT_EXPO }}
+            >
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 text-xs text-[#A9ADB6] bg-white/[0.03] hover:bg-white/[0.07] border border-white/12 hover:border-white/25 hover:text-white transition-colors"
+              >
+                <span className="inline-flex items-center gap-2.5 truncate">
+                  <Search className="w-4 h-4 shrink-0 text-[#F0566F]" />
+                  <span className="truncate">
+                    {t(
+                      'Search jerseys, leather runners, boots, or SKU...',
+                      'جستجوی پیراهن، کتانی چرمی، استوک یا کد کالا...',
+                    )}
+                  </span>
+                </span>
+                <kbd
+                  dir="ltr"
+                  className="font-mono-num text-[10px] text-[#B4B8C0] border border-white/15 bg-white/[0.04] px-1.5 py-0.5 hidden sm:inline shrink-0"
+                >
+                  ⌘K
+                </kbd>
+              </button>
+            </motion.div>
+          </div>
+
+          <div className="lg:col-span-7 p-4 sm:p-6 lg:p-8 flex items-stretch">
+            <SpotlightBox
+              tone="dark"
+              className="corner-tick w-full relative min-h-[340px] sm:min-h-[440px] lg:min-h-[560px] bg-[#121418] border border-white/15 overflow-hidden"
+            >
+              <motion.div
+                initial={reduced ? false : { scale: 1.05, opacity: 0.85 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ duration: 0.9, ease: EASE_OUT_EXPO }}
+                className="absolute inset-0"
+              >
+                <motion.img
+                  src={HERO_IMAGE_URL}
+                  style={reduced ? undefined : { y: heroImgY, scale: heroImgScale }}
+                  alt={t(
+                    'Arsenal modern flagship apparel and footwear boutique displaying crimson and white jerseys, obsidian outerwear, and sculpted sneakers',
+                    'بوتیک مدرن پوشاک و کفش آرسنال شامل پیراهن‌های قرمز و سفید، کاپشن مشکی و کتانی‌های مدرن',
+                  )}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-center will-change-transform"
+                />
+              </motion.div>
+
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-[#0A0B0D]/85 via-[#0A0B0D]/35 to-transparent pointer-events-none z-[1]"
+              />
+
+              <div className="absolute inset-x-5 bottom-5 z-10 flex items-end justify-between gap-4">
+                <div className="space-y-0.5">
+                  <p className="text-[11px] font-mono-num text-[#D1D5DC]">
+                    {t('Flagship Edit · Season 26', 'ویرایش اصلی · فصل ۲۶')}
+                  </p>
+                  <p className="text-sm font-medium text-white">
+                    {t('Matchday Knit, Leather & Heavyweight Fleece', 'بافت فنی مسابقه، چرم طبیعی و دورس سنگین')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/shop?sort=newest')}
+                  className="group hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-white border-b border-white/40 hover:border-[#C8102E] pb-0.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>{t('New arrivals', 'جدیدترین‌ها')}</span>
+                  <DirArrow className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" />
+                </button>
+              </div>
+            </SpotlightBox>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-white/10">
+          {[
+            {
+              value: totalSkuCount,
+              prefix: '',
+              suffix: '+',
+              labelEn: 'Sizes & SKU variants',
+              labelFa: 'تنوع سایز و رنگ فعال',
+            },
+            {
+              value: 30,
+              prefix: '',
+              suffix: locale === 'fa' ? ' روز' : ' days',
+              labelEn: 'Size exchange & returns',
+              labelFa: 'ضمانت تعویض سایز',
+            },
+            {
+              value: 3,
+              prefix: '',
+              suffix: locale === 'fa' ? ' مرکز' : ' hubs',
+              labelEn: 'Tehran · London · Dubai',
+              labelFa: 'تهران · لندن · دبی',
+            },
+            {
+              value: 200,
+              prefix: locale === 'fa' ? '' : '$',
+              suffix: locale === 'fa' ? '$+' : '+',
+              labelEn: 'Free tracked shipping',
+              labelFa: 'ارسال رایگان با رهگیری',
+            },
+          ].map((stat, idx) => (
+            <SpotlightBox
+              key={stat.labelEn}
+              tone="dark"
+              className={`px-5 sm:px-8 py-6 border-white/10 ${
+                idx % 2 === 1 ? 'border-s' : ''
+              } ${idx >= 2 ? 'border-t lg:border-t-0 lg:border-s' : ''}`}
+            >
+              <p className="relative z-10 text-xl sm:text-2xl font-semibold text-white">
+                <AnimatedNumber
+                  value={stat.value}
+                  locale={locale}
+                  prefix={stat.prefix}
+                  suffix={stat.suffix}
+                />
+              </p>
+              <p className="relative z-10 text-xs text-[#9EA3AE] mt-1">
+                {locale === 'fa' ? stat.labelFa : stat.labelEn}
+              </p>
+            </SpotlightBox>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function HomePage() {
-  const { locale, isRtl, t } = useI18n();
+  const { locale, isRtl, money, num, t } = useI18n();
   const {
     cms,
     products,
@@ -17,6 +279,7 @@ export function HomePage() {
     campaigns,
     catalogLoading,
     navigate,
+    addToCart,
     setSearchOpen,
     setConciergeOpen,
     pushToast,
@@ -24,12 +287,61 @@ export function HomePage() {
 
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [activeTab, setActiveTab] = useState<CategoryId | 'all'>('all');
+  const [spotlightIdx, setSpotlightIdx] = useState(0);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
+
+  const reduced = useReducedMotion();
 
   const DirArrow = isRtl ? ArrowLeft : ArrowRight;
-  const featuredProducts = products.filter((p) => p.featured).slice(0, 6);
-  const newProducts = products.filter((p) => p.isNew).slice(0, 3);
+
+  const displayedProducts = useMemo(() => {
+    if (activeTab === 'all') {
+      const featured = products.filter((p) => p.featured);
+      return (featured.length > 0 ? featured : products).slice(0, 6);
+    }
+    return products.filter((p) => p.category === activeTab).slice(0, 6);
+  }, [products, activeTab]);
+
+  const newProducts = useMemo(() => products.filter((p) => p.isNew).slice(0, 3), [products]);
   const activeCampaign = campaigns.find((c) => c.active);
   const activeVendors = vendors.filter((v) => v.status === 'active').slice(0, 3);
+  const totalSkuCount = useMemo(
+    () => products.reduce((sum, p) => sum + p.variants.length, 0),
+    [products],
+  );
+
+  const showcaseItems = useMemo(() => {
+    const picked = SHOWCASE_IDS.map((id) => products.find((p) => p.id === id)).filter(
+      (p): p is NonNullable<typeof p> => Boolean(p),
+    );
+    return picked.length >= 2 ? picked : products.filter((p) => p.imageUrl).slice(0, 3);
+  }, [products]);
+
+  const activeShowcase = showcaseItems[spotlightIdx % Math.max(1, showcaseItems.length)];
+
+  const filterTabs: Array<{ id: CategoryId | 'all'; labelEn: string; labelFa: string }> = [
+    { id: 'all', labelEn: 'Featured', labelFa: 'برگزیده' },
+    ...CATEGORIES.slice(0, 4).map((c) => ({ id: c.id, labelEn: c.labelEn, labelFa: c.labelFa })),
+  ];
+
+  const handleCopyText = async (value: string, kind: 'code' | 'phone') => {
+    try {
+      await navigator.clipboard.writeText(value);
+      if (kind === 'code') {
+        setCopiedCode(true);
+        window.setTimeout(() => setCopiedCode(false), 2000);
+        pushToast({ tone: 'ok', message: t(`Code ${value} copied.`, `کد تخفیف ${value} کپی شد.`) });
+      } else {
+        setCopiedPhone(true);
+        window.setTimeout(() => setCopiedPhone(false), 2000);
+        pushToast({ tone: 'ok', message: t('Phone number copied.', 'شماره تماس کپی شد.') });
+      }
+    } catch {
+      pushToast({ message: value });
+    }
+  };
 
   const handleNewsletter = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,144 +395,292 @@ export function HomePage() {
         .map((sec) => {
           if (sec.id === 'hero') {
             return (
-              <section key="hero" className="max-w-[1440px] mx-auto px-4 md:px-8 pt-6 md:pt-10">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-                  <div className="lg:col-span-5 flex flex-col justify-between py-4 lg:py-8">
-                    <div className="space-y-6">
-                      <p className="text-xs font-medium text-[#C8102E]">
-                        {t('North London · Tehran · Matchday 26', 'شمال لندن · تهران · کلکسیون فصل ۲۶')}
-                      </p>
-                      <h1 className="font-display text-[clamp(2.6rem,4.6vw,4.5rem)] font-bold leading-[1.02] tracking-tight uppercase text-[#111214] text-balance">
-                        {locale === 'fa' ? cms.heroTitleFa : cms.heroTitleEn}
-                      </h1>
-                      <p className="text-sm md:text-base text-[#55585E] leading-relaxed max-w-md">
-                        {locale === 'fa' ? cms.heroSubtitleFa : cms.heroSubtitleEn}
-                      </p>
-                      <div className="pt-2 flex flex-wrap items-center gap-3.5">
-                        <button
-                          type="button"
-                          onClick={() => navigate('/shop')}
-                          className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] transition-colors whitespace-nowrap"
-                        >
-                          <span>{locale === 'fa' ? cms.heroCtaFa : cms.heroCtaEn}</span>
-                          <DirArrow className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => navigate('/shop?category=footwear')}
-                          className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-medium bg-[#111214] text-white hover:bg-[#2A2C30] transition-colors whitespace-nowrap"
-                        >
-                          <span>{t('Footwear', 'کفش و کتانی')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConciergeOpen(true)}
-                          className="inline-flex items-center gap-2 px-4 py-3.5 text-sm font-medium border border-[#C9CBC6] text-[#111214] hover:border-[#111214] transition-colors whitespace-nowrap"
-                        >
-                          <MessageSquare className="w-4 h-4" />
-                          <span>{t('Stylist', 'مشاوره استایل')}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Direct first-layer search shortcut */}
-                    <div className="pt-10 mt-10 border-t border-[#E3E3DF]">
-                      <button
-                        type="button"
-                        onClick={() => setSearchOpen(true)}
-                        className="w-full flex items-center justify-between gap-3 py-2.5 text-xs text-[#55585E] hover:text-[#111214] transition-colors"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <Search className="w-4 h-4" />
-                          {t(
-                            'Search jerseys, leather runners, boots, hoodies, or SKU...',
-                            'جستجوی پیراهن، کتانی چرمی، کفش استوک، هودی یا کد کالا...',
-                          )}
-                        </span>
-                        <span className="font-mono-num text-[11px] text-[#787C82] hidden sm:inline">⌘K</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="lg:col-span-7 relative min-h-[360px] lg:min-h-[580px] bg-[#EFEFEE] overflow-hidden">
-                    <img
-                      src={HERO_IMAGE_URL}
-                      alt={t(
-                        'Arsenal modern flagship apparel and footwear boutique displaying crimson and white jerseys, obsidian outerwear, and sculpted sneakers',
-                        'بوتیک مدرن پوشاک و کفش آرسنال شامل پیراهن‌های قرمز و سفید، کاپشن مشکی و کتانی‌های مدرن',
-                      )}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-center"
-                    />
-                  </div>
-                </div>
-              </section>
+              <HeroSection
+                key="hero"
+                cms={cms}
+                locale={locale}
+                isRtl={isRtl}
+                totalSkuCount={totalSkuCount}
+                onNavigate={navigate}
+                onOpenSearch={() => setSearchOpen(true)}
+                onOpenConcierge={() => setConciergeOpen(true)}
+                t={t}
+              />
             );
           }
 
+
           if (sec.id === 'featured') {
             return (
-              <section key="featured" className="max-w-[1440px] mx-auto px-4 md:px-8 pt-20 md:pt-28">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 border-b border-[#E3E3DF]">
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-[#C8102E]">{t('01. Latest Drop', '۰۱. منتخب فصل')}</p>
-                    <h2 className="font-display text-3xl md:text-5xl font-bold uppercase text-[#111214]">
-                      {t('Featured Apparel & Footwear', 'پوشاک و کفش برگزیده')}
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/shop')}
-                    className="inline-flex items-center gap-2 text-sm text-[#111214] hover:text-[#C8102E] underline underline-offset-4 whitespace-nowrap self-start sm:self-auto transition-colors"
-                  >
-                    <span>{t('View entire collection', 'مشاهده همه محصولات')}</span>
-                    <DirArrow className="w-4 h-4" />
-                  </button>
-                </div>
+              <section key="featured" className="border-b border-[#E3E3DF] bg-[#F8F8F6]">
+                <div className="max-w-[1440px] mx-auto border-x border-[#E3E3DF] px-4 sm:px-8 lg:px-10 py-16 md:py-24">
+                  <Reveal className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-8 border-b border-[#E3E3DF]">
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-[#C8102E]">
+                        {t('01. Latest Drop', '۰۱. منتخب فصل')}
+                      </p>
+                      <h2
+                        className={`font-display text-3xl md:text-5xl font-bold text-[#111214] ${
+                          locale === 'fa' ? '' : 'uppercase'
+                        }`}
+                      >
+                        {t('Featured Apparel & Footwear', 'پوشاک و کفش برگزیده')}
+                      </h2>
+                    </div>
 
-                {catalogLoading && featuredProducts.length === 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12 pt-10">
-                    {[1, 2, 3].map((i) => (
-                      <div key={i} className="space-y-3">
-                        <div className="aspect-[4/3] bg-[#EFEFEE] animate-pulse" />
-                        <div className="h-4 w-2/3 bg-[#EFEFEE] animate-pulse" />
-                        <div className="h-4 w-1/4 bg-[#EFEFEE] animate-pulse" />
+                    {/* Interactive shared-element sliding category filter tabs */}
+                    <div className="flex flex-wrap items-center gap-4 justify-between lg:justify-end">
+                      <div
+                        role="tablist"
+                        aria-label={t('Filter featured products', 'فیلتر محصولات برگزیده')}
+                        className="inline-flex items-center border border-[#E3E3DF] bg-white p-1 overflow-x-auto max-w-full"
+                      >
+                        {filterTabs.map((tab) => {
+                          const isActive = activeTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              role="tab"
+                              type="button"
+                              aria-selected={isActive}
+                              onClick={() => setActiveTab(tab.id)}
+                              className={`relative px-3.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                                isActive ? 'text-white' : 'text-[#55585E] hover:text-[#111214]'
+                              }`}
+                            >
+                              {isActive && (
+                                <motion.span
+                                  layoutId="featured-tab-pill"
+                                  transition={SPRING_SNAPPY}
+                                  className="absolute inset-0 bg-[#111214]"
+                                />
+                              )}
+                              <span className="relative z-10">
+                                {locale === 'fa' ? tab.labelFa : tab.labelEn}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12 pt-10">
-                    {featuredProducts.map((product) => (
-                      <ProductCard key={product.id} product={product} />
-                    ))}
-                  </div>
-                )}
+
+                      <button
+                        type="button"
+                        onClick={() => navigate('/shop')}
+                        className="group inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#111214] hover:text-[#C8102E] underline underline-offset-4 whitespace-nowrap transition-colors"
+                      >
+                        <span>{t('View all', 'مشاهده همه')}</span>
+                        <DirArrow className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" />
+                      </button>
+                    </div>
+                  </Reveal>
+
+                  {catalogLoading && displayedProducts.length === 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12 pt-10">
+                      {[1, 2, 3].map((i) => (
+                        <div key={i} className="space-y-3">
+                          <div className="aspect-[4/3] bg-[#EFEFEE] animate-pulse" />
+                          <div className="h-4 w-2/3 bg-[#EFEFEE] animate-pulse" />
+                          <div className="h-4 w-1/4 bg-[#EFEFEE] animate-pulse" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={activeTab}
+                        initial={reduced ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={reduced ? undefined : { opacity: 0, y: -8 }}
+                        transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
+                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12 pt-10"
+                      >
+                        {displayedProducts.map((product) => (
+                          <ProductCard key={product.id} product={product} />
+                        ))}
+                      </motion.div>
+                    </AnimatePresence>
+                  )}
+                </div>
               </section>
             );
           }
 
           if (sec.id === 'campaign' && activeCampaign) {
             return (
-              <section key="campaign" className="max-w-[1440px] mx-auto px-4 md:px-8 pt-20 md:pt-28">
-                <div className="bg-[#C8102E] text-white px-8 py-12 md:px-14 md:py-16 flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
-                  <div className="space-y-3 max-w-2xl">
-                    <p className="text-xs font-medium text-white/80">
-                      {t('Limited-Time Privilege', 'پیشنهاد ویژه فصل')}
-                    </p>
-                    <h2 className="font-display text-3xl md:text-5xl font-bold uppercase text-balance">
-                      {locale === 'fa' ? activeCampaign.titleFa : activeCampaign.titleEn}
-                    </h2>
-                    <p className="text-sm text-white/90 leading-relaxed">
-                      {locale === 'fa' ? activeCampaign.subtitleFa : activeCampaign.subtitleEn}
-                    </p>
+              <section
+                key="campaign"
+                className="relative bg-[#0A0B0D] text-white overflow-hidden border-b border-white/10"
+              >
+                <div aria-hidden="true" className="absolute inset-0 bg-grid-dark opacity-75 pointer-events-none" />
+                {/* Subtle sweeping crimson hairline beam along the top edge */}
+                <div aria-hidden="true" className="absolute top-0 inset-x-0 h-[1.5px] overflow-hidden pointer-events-none">
+                  <div className="w-1/3 h-full bg-gradient-to-r from-transparent via-[#C8102E] to-transparent animate-hairline-sweep" />
+                </div>
+
+                <div className="relative z-10 max-w-[1440px] mx-auto border-x border-white/10">
+                  {/* Interactive Render-style 3-pillar spotlight showcase */}
+                  {activeShowcase && (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                      <div className="lg:col-span-5 flex flex-col justify-between border-b lg:border-b-0 lg:border-e border-white/10">
+                        <div className="px-6 sm:px-10 pt-12 pb-8 space-y-2 border-b border-white/10">
+                          <p className="text-xs font-medium text-[#F0566F]">
+                            {t('Signature Engineering', 'طراحی و مهندسی شاخص')}
+                          </p>
+                          <h2
+                            className={`font-display text-3xl md:text-4xl font-bold text-white ${
+                              locale === 'fa' ? '' : 'uppercase'
+                            }`}
+                          >
+                            {t('Built for every surface.', 'ساخته‌شده برای هر لحظه.')}
+                          </h2>
+                        </div>
+
+                        <div className="divide-y divide-white/10 flex-1 flex flex-col justify-center">
+                          {showcaseItems.map((item, idx) => {
+                            const selected = idx === spotlightIdx % showcaseItems.length;
+                            const indexLabel = locale === 'fa' ? `۰${num(idx + 1)}` : `0${idx + 1}`;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onMouseEnter={() => setSpotlightIdx(idx)}
+                                onFocus={() => setSpotlightIdx(idx)}
+                                onClick={() => setSpotlightIdx(idx)}
+                                className={`relative w-full text-start px-6 sm:px-10 py-6 transition-colors ${
+                                  selected ? 'bg-white/[0.045]' : 'hover:bg-white/[0.02]'
+                                }`}
+                              >
+                                {selected && (
+                                  <motion.span
+                                    layoutId="showcase-active-rail"
+                                    transition={SPRING_SNAPPY}
+                                    className="absolute inset-y-0 start-0 w-[2px] bg-[#C8102E]"
+                                  />
+                                )}
+                                <div className="flex items-start justify-between gap-4">
+                                  <div className="space-y-1">
+                                    <p className="text-[11px] font-mono-num text-[#9EA3AE]">
+                                      {indexLabel} · {item.materials[0] ?? item.brand}
+                                    </p>
+                                    <p
+                                      className={`text-base font-medium transition-colors ${
+                                        selected ? 'text-white' : 'text-[#B4B8C0]'
+                                      }`}
+                                    >
+                                      {locale === 'fa' ? item.titleFa : item.titleEn}
+                                    </p>
+                                  </div>
+                                  <span className="text-xs font-mono-num text-[#D1D5DC] shrink-0">
+                                    {money(item.basePriceCents)}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Cross-fading spotlight media stage */}
+                      <div className="lg:col-span-7 p-5 sm:p-8 flex items-stretch">
+                        <div className="corner-tick relative w-full min-h-[320px] sm:min-h-[420px] lg:min-h-[480px] border border-white/15 bg-[#121418] overflow-hidden">
+                          <AnimatePresence mode="wait">
+                            <motion.div
+                              key={activeShowcase.id}
+                              initial={reduced ? false : { opacity: 0, scale: 1.04 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={reduced ? undefined : { opacity: 0 }}
+                              transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
+                              className="absolute inset-0"
+                            >
+                              <ProductVisual
+                                imageUrl={activeShowcase.imageUrl}
+                                plateKey={activeShowcase.plateKey}
+                                alt={locale === 'fa' ? activeShowcase.titleFa : activeShowcase.titleEn}
+                                aspectClass="w-full h-full"
+                                className="h-full"
+                              />
+                            </motion.div>
+                          </AnimatePresence>
+
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#0A0B0D]/90 via-[#0A0B0D]/45 to-transparent pointer-events-none"
+                          />
+
+                          <div className="absolute inset-x-5 sm:inset-x-7 bottom-5 sm:bottom-6 z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                            <p className="text-xs sm:text-sm text-[#E4E7EC] max-w-md leading-relaxed line-clamp-2">
+                              {locale === 'fa' ? activeShowcase.summaryFa : activeShowcase.summaryEn}
+                            </p>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/product/${activeShowcase.slug}`)}
+                                className="px-4 py-2.5 text-xs font-medium bg-white text-[#0A0B0D] hover:bg-[#EFEFEE] transition-colors whitespace-nowrap"
+                              >
+                                {t('Inspect', 'مشاهده')}
+                              </button>
+                              {activeShowcase.variants[0] && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    addToCart({
+                                      productId: activeShowcase.id,
+                                      variantId: activeShowcase.variants[0].id,
+                                      sku: activeShowcase.variants[0].sku,
+                                      quantity: 1,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] transition-colors whitespace-nowrap"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>{t('Add', 'افزودن')}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Seasonal privilege bar with 1-click copy promo code */}
+                  <div className="border-t border-white/10 bg-[#C8102E] px-6 sm:px-10 py-8 md:py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+                    <div className="space-y-1.5 max-w-2xl">
+                      <p className="text-xs font-medium text-white/85">
+                        {t('Limited-Time Privilege', 'پیشنهاد ویژه فصل')}
+                      </p>
+                      <h3
+                        className={`font-display text-2xl sm:text-4xl font-bold text-white text-balance ${
+                          locale === 'fa' ? '' : 'uppercase'
+                        }`}
+                      >
+                        {locale === 'fa' ? activeCampaign.titleFa : activeCampaign.titleEn}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-white/90 leading-relaxed">
+                        {locale === 'fa' ? activeCampaign.subtitleFa : activeCampaign.subtitleEn}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      {activeCampaign.discountCode && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(activeCampaign.discountCode!, 'code')}
+                          className="inline-flex items-center gap-2 px-4 py-3 text-xs font-mono-num font-medium border border-white/40 bg-black/15 hover:bg-black/25 text-white transition-colors whitespace-nowrap"
+                        >
+                          {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{activeCampaign.discountCode}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => navigate('/shop')}
+                        className="group inline-flex items-center gap-2 px-6 py-3 text-xs sm:text-sm font-medium bg-white text-[#0A0B0D] hover:bg-[#0A0B0D] hover:text-white transition-colors whitespace-nowrap"
+                      >
+                        <span>{t('Shop the drop', 'خرید از کلکسیون')}</span>
+                        <DirArrow className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" />
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/shop')}
-                    className="px-6 py-3.5 text-sm font-medium bg-white text-[#111214] hover:bg-[#111214] hover:text-white transition-colors whitespace-nowrap"
-                  >
-                    {t('Shop the drop', 'خرید از کلکسیون')}
-                  </button>
                 </div>
               </section>
             );
@@ -228,30 +688,73 @@ export function HomePage() {
 
           if (sec.id === 'collections') {
             return (
-              <section key="collections" className="max-w-[1440px] mx-auto px-4 md:px-8 pt-20 md:pt-28">
-                <div className="pb-8 border-b border-[#E3E3DF]">
-                  <p className="text-xs font-medium text-[#8C723C]">{t('02. Departments', '۰۲. دسته‌بندی‌ها')}</p>
-                  <h2 className="font-display text-3xl md:text-5xl font-bold uppercase text-[#111214] mt-1">
-                    {t('Shop by Category', 'خرید بر اساس دسته‌بندی')}
-                  </h2>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x rtl:sm:divide-x-reverse divide-[#E3E3DF] border-b border-[#E3E3DF]">
-                  {CATEGORIES.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => navigate(`/shop?category=${cat.id}`)}
-                      className="text-start py-8 sm:px-6 first:sm:ps-0 last:sm:pe-0 group space-y-2"
-                    >
-                      <p className="text-base font-medium text-[#111214] group-hover:text-[#C8102E] flex items-center justify-between transition-colors">
-                        <span>{locale === 'fa' ? cat.labelFa : cat.labelEn}</span>
-                        <DirArrow className="w-4 h-4 opacity-50 group-hover:opacity-100 transition-opacity" />
+              <section key="collections" className="border-b border-[#E3E3DF] bg-white">
+                <div className="max-w-[1440px] mx-auto border-x border-[#E3E3DF]">
+                  <Reveal className="px-5 sm:px-8 lg:px-10 py-12 md:py-16 border-b border-[#E3E3DF] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-medium text-[#8C723C]">
+                        {t('02. Departments', '۰۲. دسته‌بندی‌ها')}
                       </p>
-                      <p className="text-xs text-[#55585E] leading-relaxed">
-                        {locale === 'fa' ? cat.descFa : cat.descEn}
-                      </p>
-                    </button>
-                  ))}
+                      <h2
+                        className={`font-display text-3xl md:text-5xl font-bold text-[#111214] mt-1 ${
+                          locale === 'fa' ? '' : 'uppercase'
+                        }`}
+                      >
+                        {t('Shop by Category', 'خرید بر اساس دسته‌بندی')}
+                      </h2>
+                    </div>
+                    <p className="text-xs text-[#55585E] max-w-xs">
+                      {t(
+                        'Five focused collections across matchday apparel, footwear, and everyday essentials.',
+                        'پنج مجموعه تخصصی شامل پوشاک مسابقه، کفش و کتانی و استایل روزمره.',
+                      )}
+                    </p>
+                  </Reveal>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
+                    {CATEGORIES.map((cat, idx) => {
+                      const count = products.filter((p) => p.category === cat.id).length;
+                      const idxStr = locale === 'fa' ? `۰${num(idx + 1)}` : `0${idx + 1}`;
+                      return (
+                        <SpotlightBox
+                          key={cat.id}
+                          tone="light"
+                          className={`group border-[#E3E3DF] ${
+                            idx > 0 ? 'border-t sm:border-t-0' : ''
+                          } ${idx % 2 === 1 ? 'sm:border-s lg:border-s' : ''} ${
+                            idx >= 2 ? 'sm:border-t lg:border-t-0' : ''
+                          } ${idx > 0 && idx % 2 === 0 ? 'lg:border-s' : ''}`}
+                        >
+                          {/* Razor-thin top sweep bar */}
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-0 inset-x-0 h-[2px] bg-[#C8102E] origin-left rtl:origin-right scale-x-0 group-hover:scale-x-100 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] z-10"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/shop?category=${cat.id}`)}
+                            className="relative z-10 w-full h-full text-start px-6 py-8 md:py-10 flex flex-col justify-between gap-6"
+                          >
+                            <div className="flex items-center justify-between text-[11px] font-mono-num text-[#787C82]">
+                              <span>{idxStr}</span>
+                              <span>
+                                {num(count)} {t('items', 'محصول')}
+                              </span>
+                            </div>
+                            <div className="space-y-2">
+                              <p className="text-base font-semibold text-[#111214] group-hover:text-[#C8102E] flex items-center justify-between gap-2 transition-colors">
+                                <span>{locale === 'fa' ? cat.labelFa : cat.labelEn}</span>
+                                <DirArrow className="w-4 h-4 opacity-50 group-hover:opacity-100 transition-all duration-200 group-hover:translate-x-1 rtl:group-hover:-translate-x-1 shrink-0" />
+                              </p>
+                              <p className="text-xs text-[#55585E] leading-relaxed">
+                                {locale === 'fa' ? cat.descFa : cat.descEn}
+                              </p>
+                            </div>
+                          </button>
+                        </SpotlightBox>
+                      );
+                    })}
+                  </div>
                 </div>
               </section>
             );
@@ -259,23 +762,31 @@ export function HomePage() {
 
           if (sec.id === 'new_arrivals') {
             return (
-              <section key="new_arrivals" className="max-w-[1440px] mx-auto px-4 md:px-8 pt-20 md:pt-28">
-                <div className="flex items-end justify-between gap-4 pb-8 border-b border-[#E3E3DF]">
-                  <h2 className="font-display text-3xl md:text-4xl font-bold uppercase text-[#111214]">
-                    {t('New Arrivals', 'جدیدترین محصولات')}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/shop?sort=newest')}
-                    className="text-sm text-[#111214] hover:text-[#C8102E] underline underline-offset-4"
-                  >
-                    {t('See all', 'مشاهده همه')}
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12 pt-10">
-                  {newProducts.map((p) => (
-                    <ProductCard key={p.id} product={p} />
-                  ))}
+              <section key="new_arrivals" className="border-b border-[#E3E3DF] bg-[#F8F8F6]">
+                <div className="max-w-[1440px] mx-auto border-x border-[#E3E3DF] px-4 sm:px-8 lg:px-10 py-16 md:py-24">
+                  <Reveal className="flex items-end justify-between gap-4 pb-8 border-b border-[#E3E3DF]">
+                    <h2
+                      className={`font-display text-3xl md:text-4xl font-bold text-[#111214] ${
+                        locale === 'fa' ? '' : 'uppercase'
+                      }`}
+                    >
+                      {t('New Arrivals', 'جدیدترین محصولات')}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/shop?sort=newest')}
+                      className="text-sm text-[#111214] hover:text-[#C8102E] underline underline-offset-4 transition-colors"
+                    >
+                      {t('See all', 'مشاهده همه')}
+                    </button>
+                  </Reveal>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12 pt-10">
+                    {newProducts.map((p, idx) => (
+                      <Reveal key={p.id} delay={idx * 0.06}>
+                        <ProductCard product={p} />
+                      </Reveal>
+                    ))}
+                  </div>
                 </div>
               </section>
             );
@@ -283,81 +794,102 @@ export function HomePage() {
 
           if (sec.id === 'story') {
             return (
-              <section key="story" className="max-w-[1440px] mx-auto px-4 md:px-8 pt-24 md:pt-32">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 pt-12 border-t border-[#E3E3DF]">
-                  <div className="lg:col-span-5 space-y-4">
-                    <p className="text-xs font-medium text-[#C8102E]">
-                      {t('03. Craft & Provenance', '۰۳. اصالت دوخت و کارگاه‌ها')}
-                    </p>
-                    <h2 className="font-display text-3xl md:text-5xl font-bold uppercase text-[#111214] text-balance leading-[1.06]">
-                      {t(
-                        'Engineered for the pitch, tailored for the street.',
-                        'مهندسی‌شده برای زمین بازی، خوش‌دوخت برای استایل شهری.',
-                      )}
-                    </h2>
-                    <p className="text-sm text-[#55585E] leading-relaxed">
-                      {t(
-                        'Every Arsenal garment and shoe is crafted with breathable technical knits, 480 GSM organic cotton fleece, and full-grain leather — backed by transparent sizing and fast size exchanges.',
-                        'تمامی لباس‌ها و کفش‌های آرسنال با پارچه‌های فنی تنفس‌پذیر، دورس سنگین ۴۸۰ گرمی پنبه ارگانیک و چرم طبیعی تولید می‌شوند؛ همراه با راهنمای دقیق سایز و تعویض سریع.',
-                      )}
-                    </p>
-                    <div className="pt-2">
-                      <button
-                        type="button"
-                        onClick={() => navigate('/vendors')}
-                        className="inline-flex items-center gap-2 text-sm text-[#111214] underline underline-offset-4 hover:text-[#C8102E]"
+              <section key="story" className="bg-grid-light bg-[#EFEFEE]/70 border-b border-[#E3E3DF]">
+                <div className="max-w-[1440px] mx-auto border-x border-[#E3E3DF] bg-[#F8F8F6]/92">
+                  <div className="grid grid-cols-1 lg:grid-cols-12">
+                    <Reveal className="lg:col-span-5 px-5 sm:px-8 lg:px-10 py-14 md:py-20 space-y-5 border-b lg:border-b-0 lg:border-e border-[#E3E3DF]">
+                      <p className="text-xs font-medium text-[#C8102E]">
+                        {t('03. Craft & Provenance', '۰۳. اصالت دوخت و کارگاه‌ها')}
+                      </p>
+                      <h2
+                        className={`font-display text-3xl md:text-5xl font-bold text-[#111214] text-balance ${
+                          locale === 'fa' ? 'leading-[1.22]' : 'uppercase leading-[1.04]'
+                        }`}
                       >
-                        <span>{t('Explore studios or apply to partner', 'مشاهده استودیوها یا درخواست همکاری')}</span>
-                        <DirArrow className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="lg:col-span-7 divide-y divide-[#E3E3DF] border-t lg:border-t-0 border-[#E3E3DF]">
-                    {activeVendors.map((v) => (
-                      <div key={v.id} className="py-6 first:lg:pt-0 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div>
-                          <p className="text-base font-medium text-[#111214]">
-                            {locale === 'fa' ? v.nameFa : v.nameEn}
+                        {t(
+                          'Engineered for the pitch, tailored for the street.',
+                          'مهندسی‌شده برای زمین بازی، خوش‌دوخت برای استایل شهری.',
+                        )}
+                      </h2>
+                      <p className="text-sm text-[#55585E] leading-relaxed">
+                        {t(
+                          'Every Arsenal garment and shoe is crafted with breathable technical knits, 480 GSM organic cotton fleece, and full-grain leather — backed by transparent sizing and fast size exchanges.',
+                          'تمامی لباس‌ها و کفش‌های آرسنال با پارچه‌های فنی تنفس‌پذیر، دورس سنگین ۴۸۰ گرمی پنبه ارگانیک و چرم طبیعی تولید می‌شوند؛ همراه با راهنمای دقیق سایز و تعویض سریع.',
+                        )}
+                      </p>
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => navigate('/vendors')}
+                          className="group inline-flex items-center gap-2 text-sm font-medium text-[#111214] underline underline-offset-4 hover:text-[#C8102E] transition-colors"
+                        >
+                          <span>{t('Explore studios or apply to partner', 'مشاهده استودیوها یا درخواست همکاری')}</span>
+                          <DirArrow className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" />
+                        </button>
+                      </div>
+                    </Reveal>
+
+                    <div className="lg:col-span-7 divide-y divide-[#E3E3DF] flex flex-col justify-between">
+                      {activeVendors.map((v, idx) => (
+                        <Reveal
+                          key={v.id}
+                          delay={idx * 0.07}
+                          className="px-5 sm:px-8 lg:px-10 py-8 grid grid-cols-1 sm:grid-cols-3 gap-4"
+                        >
+                          <div>
+                            <p className="text-base font-semibold text-[#111214]">
+                              {locale === 'fa' ? v.nameFa : v.nameEn}
+                            </p>
+                            <p className="text-xs text-[#55585E] mt-0.5">
+                              {v.city} · {v.verified ? t('Verified studio', 'استودیو تأییدشده') : t('Partner', 'همکار')}
+                            </p>
+                          </div>
+                          <p className="sm:col-span-2 text-sm text-[#55585E] leading-relaxed">
+                            {locale === 'fa' ? v.bioFa : v.bioEn}
                           </p>
-                          <p className="text-xs text-[#55585E] mt-0.5">
-                            {v.city} · {v.verified ? t('Verified studio', 'استودیو تأییدشده') : t('Partner', 'همکار')}
-                          </p>
-                        </div>
-                        <p className="sm:col-span-2 text-sm text-[#55585E] leading-relaxed">
-                          {locale === 'fa' ? v.bioFa : v.bioEn}
-                        </p>
-                      </div>
-                    ))}
-                    <div className="py-6 grid grid-cols-3 gap-6">
-                      <div>
-                        <p className="font-mono-num text-xl text-[#111214]">{t('30 days', '۳۰ روز')}</p>
-                        <p className="text-xs text-[#55585E] mt-1">{t('Size exchange & returns', 'تعویض سایز و مرجوعی')}</p>
-                      </div>
-                      <div>
-                        <p className="font-mono-num text-xl text-[#111214]">{t('3 hubs', '۳ مرکز')}</p>
-                        <p className="text-xs text-[#55585E] mt-1">{t('Tehran, London, Dubai', 'تهران، لندن، دبی')}</p>
-                      </div>
-                      <div>
-                        <p className="font-mono-num text-xl text-[#111214]">{t('Free $200+', 'رایگان ۲۰۰$+')}</p>
-                        <p className="text-xs text-[#55585E] mt-1">{t('Tracked courier', 'ارسال استاندارد با رهگیری')}</p>
-                      </div>
-                    </div>
-                    {/* Subtle portfolio / creator line */}
-                    <div className="py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#55585E]">
-                      <span>
-                        {t('Portfolio & Resume Project by', 'پروژه نمونه‌کار و رزومه طراحی‌شده توسط')}{' '}
-                        <strong className="font-medium text-[#111214]">
-                          {locale === 'fa' ? CREATOR_INFO.nameFa : CREATOR_INFO.nameEn}
-                        </strong>
-                      </span>
-                      <a
-                        href={CREATOR_INFO.phoneHref}
-                        dir="ltr"
-                        className="inline-flex items-center gap-1.5 font-mono-num text-[#111214] hover:text-[#C8102E] transition-colors"
-                      >
-                        <Phone className="w-3.5 h-3.5 text-[#C8102E]" />
-                        {CREATOR_INFO.phone}
-                      </a>
+                        </Reveal>
+                      ))}
+
+                      {/* Sleek obsidian portfolio / creator spotlight */}
+                      <Reveal delay={0.14} className="p-5 sm:p-8 lg:p-10">
+                        <SpotlightBox
+                          tone="dark"
+                          className="bg-[#0A0B0D] text-white border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
+                        >
+                          <div className="relative z-10 space-y-1">
+                            <p className="text-[11px] font-medium text-[#F0566F]">
+                              {t('Portfolio & Resume Project', 'پروژه نمونه‌کار و رزومه')}
+                            </p>
+                            <p className="text-base font-semibold text-white">
+                              {locale === 'fa' ? CREATOR_INFO.nameFa : CREATOR_INFO.nameEn}
+                            </p>
+                            <p className="text-xs text-[#A9ADB6]">
+                              {t(
+                                'Full-stack e-commerce storefront, admin console & AI concierge.',
+                                'طراحی و توسعه فول‌استک فروشگاه، پنل مدیریت و دستیار هوشمند.',
+                              )}
+                            </p>
+                          </div>
+                          <div className="relative z-10 flex flex-wrap items-center gap-2.5 shrink-0">
+                            <a
+                              href={CREATOR_INFO.phoneHref}
+                              dir="ltr"
+                              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-mono-num font-medium bg-[#C8102E] hover:bg-[#A20C24] text-white transition-colors"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                              <span>{CREATOR_INFO.phone}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyText(CREATOR_INFO.phone, 'phone')}
+                              aria-label={t('Copy phone number', 'کپی شماره تماس')}
+                              className="w-9 h-9 flex items-center justify-center border border-white/20 text-[#D1D5DC] hover:text-white hover:border-white transition-colors"
+                            >
+                              {copiedPhone ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
+                        </SpotlightBox>
+                      </Reveal>
                     </div>
                   </div>
                 </div>
@@ -367,40 +899,47 @@ export function HomePage() {
 
           if (sec.id === 'newsletter') {
             return (
-              <section key="newsletter" className="max-w-[1440px] mx-auto px-4 md:px-8 pt-24 md:pt-28">
-                <div className="border-t border-[#E3E3DF] pt-14 grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
-                  <div className="space-y-2">
-                    <h2 className="font-display text-3xl md:text-4xl font-bold uppercase text-[#111214]">
-                      {t('First access to Arsenal drops.', 'دسترسی زودتر به کالکشن‌های جدید آرسنال.')}
-                    </h2>
-                    <p className="text-sm text-[#55585E]">
-                      {t(
-                        'Early notifications for new kits, sneaker restocks, and seasonal offers. Unsubscribe anytime.',
-                        'اطلاع‌رسانی سریع انتشار پیراهن‌های جدید، شارژ سایز کتانی‌ها و تخفیف‌های فصلی. بدون هرزنامه.',
-                      )}
-                    </p>
-                  </div>
-                  <form onSubmit={handleNewsletter} className="flex flex-col sm:flex-row gap-3">
-                    <label htmlFor="newsletter-email" className="sr-only">
-                      {t('Email address', 'نشانی ایمیل')}
-                    </label>
-                    <input
-                      id="newsletter-email"
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={t('name@domain.com', 'name@domain.com')}
-                      className="flex-1 px-4 py-3 text-sm bg-white border border-[#C9CBC6] focus:border-[#111214]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="px-6 py-3 text-sm font-medium bg-[#111214] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6] transition-colors whitespace-nowrap"
-                    >
-                      {submitting ? t('Saving...', 'در حال ثبت...') : t('Subscribe', 'عضویت')}
-                    </button>
-                  </form>
+              <section key="newsletter" className="bg-white">
+                <div className="max-w-[1440px] mx-auto border-x border-[#E3E3DF] px-5 sm:px-8 lg:px-10 py-16 md:py-24">
+                  <Reveal className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+                    <div className="space-y-2">
+                      <h2
+                        className={`font-display text-3xl md:text-4xl font-bold text-[#111214] ${
+                          locale === 'fa' ? '' : 'uppercase'
+                        }`}
+                      >
+                        {t('First access to Arsenal drops.', 'دسترسی زودتر به کالکشن‌های جدید آرسنال.')}
+                      </h2>
+                      <p className="text-sm text-[#55585E]">
+                        {t(
+                          'Early notifications for new kits, sneaker restocks, and seasonal offers. Unsubscribe anytime.',
+                          'اطلاع‌رسانی سریع انتشار پیراهن‌های جدید، شارژ سایز کتانی‌ها و تخفیف‌های فصلی. بدون هرزنامه.',
+                        )}
+                      </p>
+                    </div>
+                    <form onSubmit={handleNewsletter} className="flex flex-col sm:flex-row gap-3">
+                      <label htmlFor="newsletter-email" className="sr-only">
+                        {t('Email address', 'نشانی ایمیل')}
+                      </label>
+                      <input
+                        id="newsletter-email"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="name@domain.com"
+                        dir="ltr"
+                        className="flex-1 px-4 py-3 text-sm bg-[#F8F8F6] border border-[#C9CBC6] focus:border-[#111214] focus:bg-white transition-colors"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="px-6 py-3 text-sm font-medium bg-[#0A0B0D] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6] transition-colors whitespace-nowrap"
+                      >
+                        {submitting ? t('Saving...', 'در حال ثبت...') : t('Subscribe', 'عضویت')}
+                      </button>
+                    </form>
+                  </Reveal>
                 </div>
               </section>
             );

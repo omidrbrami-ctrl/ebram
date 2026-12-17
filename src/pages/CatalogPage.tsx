@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bookmark, Grid2x2, Grid3x3, List, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
-import { CATEGORIES } from '../shared/catalog';
+import { CATEGORIES, VALID_CATEGORY_IDS } from '../shared/catalog';
 import { filterAndSortProducts, type ProductFilterOptions } from '../shared/commerce';
 import type { CategoryId } from '../types/commerce';
+import { EASE_OUT_EXPO } from '../components/MotionPrimitives';
 import { ProductCard } from '../components/ProductCard';
 import { SeoHead } from '../components/SeoHead';
 
@@ -23,10 +25,13 @@ export function CatalogPage() {
     catalogLoading,
   } = useStore();
 
+  const parseCategoryParam = (raw: string | null): CategoryId | 'all' =>
+    raw && (VALID_CATEGORY_IDS as readonly string[]).includes(raw) ? (raw as CategoryId) : 'all';
+
   const urlParams = useMemo(() => new URLSearchParams(search), [search]);
   const [query, setQuery] = useState(urlParams.get('q') ?? '');
-  const [category, setCategory] = useState<CategoryId | 'all'>(
-    (urlParams.get('category') as CategoryId | 'all') || 'all',
+  const [category, setCategory] = useState<CategoryId | 'all'>(() =>
+    parseCategoryParam(urlParams.get('category')),
   );
   const [brand, setBrand] = useState<string>('all');
   const [material, setMaterial] = useState<string>('all');
@@ -40,7 +45,7 @@ export function CatalogPage() {
 
   useEffect(() => {
     setQuery(urlParams.get('q') ?? '');
-    setCategory((urlParams.get('category') as CategoryId | 'all') || 'all');
+    setCategory(parseCategoryParam(urlParams.get('category')));
     const s = urlParams.get('sort');
     if (s === 'newest' || s === 'price_asc' || s === 'price_desc' || s === 'name_asc' || s === 'featured') {
       setSort(s);
@@ -229,15 +234,15 @@ export function CatalogPage() {
           {activeCategoryObj ? ` / ${locale === 'fa' ? activeCategoryObj.labelFa : activeCategoryObj.labelEn}` : ''}
         </p>
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <h1 className="font-display text-4xl md:text-5xl text-[#141517]">
+          <h1 className="font-display text-4xl md:text-5xl font-bold text-[#111214]">
             {activeCategoryObj
               ? locale === 'fa'
                 ? activeCategoryObj.labelFa
                 : activeCategoryObj.labelEn
               : t('Complete Catalog', 'کاتالوگ کامل')}
           </h1>
-          <p className="text-xs text-[#585B60] font-mono-num">
-            {t(`${num(filtered.length)} of ${num(products.length)} editions`, `${num(filtered.length)} از ${num(products.length)} اثر`)}
+          <p className="text-xs text-[#55585E] font-mono-num">
+            {t(`${num(filtered.length)} of ${num(products.length)} items`, `${num(filtered.length)} از ${num(products.length)} محصول`)}
           </p>
         </div>
       </div>
@@ -340,56 +345,71 @@ export function CatalogPage() {
               ))}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="py-24 text-center border border-[#E2E3E0] bg-white space-y-4">
-              <p className="text-base text-[#141517]">
-                {t('No editions match your current filters.', 'هیچ اثری با فیلترهای انتخابی مطابقت ندارد.')}
+            <div className="py-24 text-center border border-[#E3E3DF] bg-white space-y-4">
+              <p className="text-base text-[#111214]">
+                {t('No items match your current filters.', 'هیچ محصولی با فیلترهای انتخابی مطابقت ندارد.')}
               </p>
               <button
                 type="button"
                 onClick={resetFilters}
-                className="px-5 py-2.5 text-xs font-medium bg-[#141517] text-white hover:bg-[#C8102E]"
+                className="px-5 py-2.5 text-xs font-medium bg-[#0A0B0D] text-white hover:bg-[#C8102E] transition-colors"
               >
                 {t('Reset filters', 'بازنشانی فیلترها')}
               </button>
             </div>
-          ) : layout === 'list' ? (
-            <div className="border-t border-[#E2E3E0]">
-              {filtered.map((p) => (
-                <ProductCard key={p.id} product={p} layout="list" />
-              ))}
-            </div>
           ) : (
-            <div
-              className={`grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-12 ${
-                layout === 'grid3' ? 'xl:grid-cols-3' : 'xl:grid-cols-2'
-              }`}
+            <motion.div
+              key={`${category}-${sort}-${layout}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+              className={
+                layout === 'list'
+                  ? 'border-t border-[#E3E3DF]'
+                  : `grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-12 ${
+                      layout === 'grid3' ? 'xl:grid-cols-3' : 'xl:grid-cols-2'
+                    }`
+              }
             >
               {filtered.map((p) => (
-                <ProductCard key={p.id} product={p} />
+                <ProductCard key={p.id} product={p} layout={layout === 'list' ? 'list' : 'grid'} />
               ))}
-            </div>
+            </motion.div>
           )}
         </div>
       </div>
 
-      {/* Compare floating bar */}
-      {compareIds.length > 0 && (
-        <div className="fixed bottom-5 end-5 z-30 bg-[#141517] text-white px-5 py-3 flex items-center gap-4 border border-[#2C2E33]">
-          <span className="text-xs font-mono-num">
-            {t(`${num(compareIds.length)} selected to compare`, `${num(compareIds.length)} مورد برای مقایسه`)}
-          </span>
-          <button
-            type="button"
-            onClick={() => navigate('/compare')}
-            className="text-xs font-medium underline underline-offset-4"
+      {/* Animated Compare floating bar */}
+      <AnimatePresence>
+        {compareIds.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 14 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+            className="fixed bottom-5 end-5 z-30 bg-[#0A0B0D] text-white px-5 py-3 flex items-center gap-4 border border-white/15 shadow-2xl"
           >
-            {t('Compare now', 'مقایسه')}
-          </button>
-          <button type="button" onClick={clearCompare} aria-label={t('Clear comparison', 'پاک کردن')}>
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+            <span className="text-xs font-mono-num">
+              {t(`${num(compareIds.length)} selected to compare`, `${num(compareIds.length)} مورد برای مقایسه`)}
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/compare')}
+              className="text-xs font-medium text-[#F0566F] underline underline-offset-4 hover:text-white transition-colors"
+            >
+              {t('Compare now', 'مقایسه')}
+            </button>
+            <button
+              type="button"
+              onClick={clearCompare}
+              aria-label={t('Clear comparison', 'پاک کردن')}
+              className="text-[#A9ADB6] hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

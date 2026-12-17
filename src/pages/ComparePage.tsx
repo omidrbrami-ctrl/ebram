@@ -19,9 +19,9 @@ export function ComparePage() {
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 md:px-8 pt-10 md:pt-14">
-      <SeoHead title={t('Compare Editions', 'مقایسه محصولات')} />
-      <div className="flex items-end justify-between gap-4 pb-8 border-b border-[#E2E3E0]">
-        <h1 className="font-display text-4xl text-[#141517]">{t('Compare Editions', 'مقایسه محصولات')}</h1>
+      <SeoHead title={t('Compare Styles', 'مقایسه محصولات')} />
+      <div className="flex items-end justify-between gap-4 pb-8 border-b border-[#E3E3DF]">
+        <h1 className="font-display text-4xl font-bold text-[#111214]">{t('Compare Styles', 'مقایسه محصولات')}</h1>
         {items.length > 0 && (
           <button type="button" onClick={clearCompare} className="text-xs text-[#585B60] underline underline-offset-4">
             {t('Clear all', 'پاک کردن همه')}
@@ -33,8 +33,8 @@ export function ComparePage() {
         <div className="py-24 text-center space-y-4">
           <p className="text-sm text-[#585B60]">
             {t(
-              'Select up to 4 editions from the catalog to compare dimensions, materials, and warranty side by side.',
-              'تا ۴ محصول را از کاتالوگ انتخاب کنید تا ابعاد، متریال و گارانتی آن‌ها را کنار هم مقایسه کنید.',
+              'Select up to 4 items from the catalog to compare fit, materials, and warranty side by side.',
+              'تا ۴ محصول را از کاتالوگ انتخاب کنید تا تن‌خور، متریال و گارانتی آن‌ها را کنار هم مقایسه کنید.',
             )}
           </p>
           <button
@@ -51,7 +51,7 @@ export function ComparePage() {
             <thead>
               <tr className="border-b border-[#E2E3E0] align-top">
                 <th className="w-48 p-4 text-start text-xs font-medium text-[#585B60]">
-                  {t('Edition', 'محصول')}
+                  {t('Product', 'محصول')}
                 </th>
                 {items.map((p) => (
                   <th key={p.id} className="p-4 text-start font-normal space-y-3">

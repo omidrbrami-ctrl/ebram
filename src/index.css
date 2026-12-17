@@ -9,6 +9,8 @@
   --color-canvas: #F8F8F6;
   --color-surface: #FFFFFF;
   --color-studio: #EFEFEE;
+  --color-obsidian: #0A0B0D;
+  --color-obsidian-soft: #121418;
   --color-ink: #111214;
   --color-ink-muted: #55585E;
   --color-ink-subtle: #787C82;
@@ -28,6 +30,8 @@
     background-color: var(--color-canvas);
     color: var(--color-ink);
     scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
   }
 
   html[lang="fa"] {
@@ -36,13 +40,13 @@
 
   html[lang="fa"] .font-display {
     font-family: var(--font-fa);
-    font-weight: 700;
+    font-weight: 800;
     letter-spacing: 0 !important;
     text-transform: none !important;
   }
 
   body {
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   button,
@@ -82,6 +86,125 @@ html[lang="fa"] .font-mono-num {
   text-wrap: balance;
 }
 
+/* Precision architectural hairline drafting grids (inspired by modern editorial/cloud platforms) */
+.bg-grid-dark {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.048) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+.bg-grid-light {
+  background-image:
+    linear-gradient(to right, rgba(17, 18, 20, 0.042) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 18, 20, 0.042) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Subtle measured crimson atmosphere behind flagship dark media */
+.hero-atmosphere {
+  background:
+    radial-gradient(52% 58% at 72% 44%, rgba(200, 16, 46, 0.22) 0%, rgba(200, 16, 46, 0.06) 42%, transparent 72%),
+    radial-gradient(40% 45% at 20% 88%, rgba(140, 114, 60, 0.1) 0%, transparent 65%);
+}
+
+html[dir="rtl"] .hero-atmosphere {
+  background:
+    radial-gradient(52% 58% at 28% 44%, rgba(200, 16, 46, 0.22) 0%, rgba(200, 16, 46, 0.06) 42%, transparent 72%),
+    radial-gradient(40% 45% at 80% 88%, rgba(140, 114, 60, 0.1) 0%, transparent 65%);
+}
+
+/* 60fps pointer-tracking surface spotlight (driven by CSS vars, zero React re-renders) */
+.spotlight-dark {
+  position: relative;
+}
+
+.spotlight-dark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(200, 16, 46, 0.14),
+    rgba(255, 255, 255, 0.04) 40%,
+    transparent 70%
+  );
+  z-index: 1;
+}
+
+.spotlight-dark:hover::before {
+  opacity: 1;
+}
+
+.spotlight-light {
+  position: relative;
+}
+
+.spotlight-light::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(200, 16, 46, 0.075),
+    transparent 68%
+  );
+  z-index: 1;
+}
+
+.spotlight-light:hover::before {
+  opacity: 1;
+}
+
+/* Crisp subtle architectural corner crosshairs */
+.corner-tick {
+  position: relative;
+}
+
+.corner-tick::before,
+.corner-tick::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: 9px;
+  height: 9px;
+  z-index: 2;
+}
+
+.corner-tick::before {
+  top: -1px;
+  inset-inline-start: -1px;
+  border-top: 1.5px solid rgba(255, 255, 255, 0.45);
+  border-inline-start: 1.5px solid rgba(255, 255, 255, 0.45);
+}
+
+.corner-tick::after {
+  bottom: -1px;
+  inset-inline-end: -1px;
+  border-bottom: 1.5px solid #C8102E;
+  border-inline-end: 1.5px solid #C8102E;
+}
+
+/* Sweeping hairline beam for active showcase/campaign top rule */
+@keyframes hairline-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.animate-hairline-sweep {
+  animation: hairline-sweep 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -90,5 +213,10 @@ html[lang="fa"] .font-mono-num {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .spotlight-dark::before,
+  .spotlight-light::before {
+    display: none;
   }
 }

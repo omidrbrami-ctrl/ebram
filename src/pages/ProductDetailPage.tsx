@@ -12,6 +12,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   addDoc,
   collection,
@@ -25,6 +26,7 @@ import { useAuth } from '../firebase/auth';
 import { OperationType, db, handleFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
+import { EASE_OUT_EXPO, useEscapeKey } from '../components/MotionPrimitives';
 import { ProductCard } from '../components/ProductCard';
 import { ProductVisual } from '../components/ProductVisual';
 import { SeoHead } from '../components/SeoHead';
@@ -76,9 +78,13 @@ export function ProductDetailPage({ slug }: { slug: string }) {
     setVariantIdx(0);
     setQty(1);
     setMediaMode('photo');
+    setZoomed(false);
+    setSizeGuideOpen(false);
     setIsSubscription(false);
     if (product) trackProductView(product.id);
   }, [product?.id, trackProductView]);
+
+  useEscapeKey(lightboxOpen, () => setLightboxOpen(false));
 
   useEffect(() => {
     if (!product) return;
@@ -108,10 +114,10 @@ export function ProductDetailPage({ slug }: { slug: string }) {
     return reviews.reduce((s, r) => s + r.rating, 0) / reviews.length;
   }, [reviews]);
 
-  if (!product) {
+  if (!product || product.variants.length === 0) {
     return (
       <div className="max-w-2xl mx-auto px-6 py-28 text-center space-y-4">
-        <h1 className="font-display text-4xl">{t('Edition not found', 'محصول یافت نشد')}</h1>
+        <h1 className="font-display text-4xl font-bold">{t('Product not found', 'محصول یافت نشد')}</h1>
         <p className="text-sm text-[#585B60]">
           {t('The requested item may have been archived or moved.', 'ممکن است این محصول آرشیو یا جابه‌جا شده باشد.')}
         </p>
@@ -251,7 +257,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
   };
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 md:px-8 pt-8 pb-20">
+    <div className="max-w-[1440px] mx-auto px-4 md:px-8 pt-8 pb-28 lg:pb-20">
       <SeoHead title={title} description={product.summaryEn} jsonLd={productJsonLd} />
 
       {/* Breadcrumbs */}
@@ -297,15 +303,25 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                   : 'cursor-zoom-in transition-transform duration-300'
               }
             >
-              <ProductVisual
-                imageUrl={variant.imageUrl ?? product.imageUrl}
-                plateKey={product.plateKey}
-                alt={title}
-                mode={mediaMode === 'photo' ? 'photo' : 'plate'}
-                angleDeg={mediaMode === 'turntable' ? angleDeg : 0}
-                accentHex={variant.colorHex}
-                aspectClass="aspect-[4/3]"
-              />
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`${mediaMode}-${variant.imageUrl ?? product.imageUrl ?? product.plateKey}`}
+                  initial={{ opacity: 0.2 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0.2 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                >
+                  <ProductVisual
+                    imageUrl={variant.imageUrl ?? product.imageUrl}
+                    plateKey={product.plateKey}
+                    alt={title}
+                    mode={mediaMode === 'photo' ? 'photo' : 'plate'}
+                    angleDeg={mediaMode === 'turntable' ? angleDeg : 0}
+                    accentHex={variant.colorHex}
+                    aspectClass="aspect-[4/3]"
+                  />
+                </motion.div>
+              </AnimatePresence>
             </div>
 
             {mediaMode === 'photo' && product.imageUrl && (
@@ -390,7 +406,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                 </button>
               )}
             </div>
-            <h1 className="font-display text-3xl md:text-4xl text-[#141517] leading-tight text-balance">
+            <h1 className="font-display text-3xl md:text-4xl font-bold text-[#111214] leading-tight text-balance">
               {title}
             </h1>
             <div className="pt-2 flex items-baseline gap-3 font-mono-num">
@@ -447,7 +463,9 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                   }`}
                 >
                   <span
-                    className="w-3 h-3 rounded-full border border-white/50 shrink-0"
+                    className={`w-3 h-3 rounded-full shrink-0 border ${
+                      idx === variantIdx ? 'border-white/70' : 'border-[#111214]/30'
+                    }`}
                     style={{ backgroundColor: v.colorHex }}
                   />
                   <span className="font-mono-num">
@@ -457,8 +475,15 @@ export function ProductDetailPage({ slug }: { slug: string }) {
               ))}
             </div>
 
-            {sizeGuideOpen && product.category !== 'accessories' && (
-              <div className="bg-white border border-[#E3E3DF] p-4 text-xs space-y-2">
+            <AnimatePresence initial={false}>
+              {sizeGuideOpen && product.category !== 'accessories' && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                  className="bg-white border border-[#E3E3DF] p-4 text-xs space-y-2"
+                >
                 <p className="font-medium text-[#111214]">
                   {product.category === 'footwear'
                     ? t('Footwear EU Size Guide (Foot Length)', 'راهنمای سایز کفش (طول کف پا)')
@@ -518,8 +543,9 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                     </tbody>
                   </table>
                 )}
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Subscription toggle (for eligible care kits / refills) */}
@@ -932,9 +958,9 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
       {/* Related */}
       {related.length > 0 && (
-        <section className="mt-20 pt-10 border-t border-[#E2E3E0]">
-          <h2 className="font-display text-3xl text-[#141517] mb-8">
-            {t('Related Editions', 'آثار مرتبط')}
+        <section className="mt-20 pt-10 border-t border-[#E3E3DF]">
+          <h2 className="font-display text-3xl font-bold text-[#111214] mb-8">
+            {t('Related Items', 'محصولات مرتبط')}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
             {related.map((p) => (
@@ -944,30 +970,60 @@ export function ProductDetailPage({ slug }: { slug: string }) {
         </section>
       )}
 
-      {/* Fullscreen Lightbox */}
-      {lightboxOpen && product.imageUrl && (
-        <div
-          className="fixed inset-0 z-50 bg-[#141517]/95 flex items-center justify-center p-6"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setLightboxOpen(false)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxOpen(false)}
-            aria-label={t('Close fullscreen', 'بستن')}
-            className="absolute top-6 end-6 w-11 h-11 bg-white/10 text-white flex items-center justify-center"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={variant.imageUrl ?? product.imageUrl}
-            alt={title}
-            referrerPolicy="no-referrer"
-            className="max-h-[90vh] max-w-[90vw] object-contain"
-          />
+      {/* Compact Sticky Mobile Buy Bar (<= 56px, respects 15% mobile sticky cap) */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0A0B0D]/95 backdrop-blur-md text-white border-t border-white/15 px-4 py-2.5 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-white truncate">{title}</p>
+          <p className="text-xs font-mono-num text-[#D1D5DC]">
+            {money(effectiveUnitCents)} · {variant.size}
+          </p>
         </div>
-      )}
+        <button
+          type="button"
+          disabled={stock <= 0}
+          onClick={handleAdd}
+          className="px-5 py-2.5 text-xs font-medium bg-[#C8102E] hover:bg-[#A20C24] disabled:bg-[#55585E] text-white whitespace-nowrap shrink-0 transition-colors"
+        >
+          {stock <= 0 ? t('Sold out', 'ناموجود') : t('Add to bag', 'افزودن به سبد')}
+        </button>
+      </div>
+
+      {/* Animated Fullscreen Lightbox */}
+      <AnimatePresence>
+        {lightboxOpen && product.imageUrl && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-[#0A0B0D]/95 backdrop-blur-sm flex items-center justify-center p-6"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('Fullscreen gallery', 'نمایش تمام‌صفحه')}
+            onClick={() => setLightboxOpen(false)}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              aria-label={t('Close fullscreen', 'بستن')}
+              className="absolute top-6 end-6 w-11 h-11 bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <motion.img
+              initial={{ scale: 0.96, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.96, opacity: 0 }}
+              transition={{ duration: 0.26, ease: EASE_OUT_EXPO }}
+              src={variant.imageUrl ?? product.imageUrl}
+              alt={title}
+              referrerPolicy="no-referrer"
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90vh] max-w-[90vw] object-contain"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

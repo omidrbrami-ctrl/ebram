@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 interface ProductVisualProps {
   imageUrl?: string;
@@ -20,6 +20,8 @@ function AtelierFlatSketch({
   angleDeg?: number;
   accentHex?: string;
 }) {
+  const uid = useId().replace(/:/g, '');
+  const patternId = `grid-${plateKey}-${uid}`;
   const rad = (angleDeg * Math.PI) / 180;
   const scaleX = Math.max(0.32, Math.abs(Math.cos(rad)));
   const shiftX = Math.sin(rad) * 22;
@@ -33,12 +35,12 @@ function AtelierFlatSketch({
         aria-label={`Arsenal studio flat sketch: ${plateKey}`}
       >
         <defs>
-          <pattern id={`grid-${plateKey}`} width="24" height="24" patternUnits="userSpaceOnUse">
+          <pattern id={patternId} width="24" height="24" patternUnits="userSpaceOnUse">
             <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E2E2DE" strokeWidth="0.7" />
           </pattern>
         </defs>
         <rect width="400" height="300" fill="#EFEFEE" />
-        <rect width="400" height="300" fill={`url(#grid-${plateKey})`} />
+        <rect width="400" height="300" fill={`url(#${patternId})`} />
 
         {/* Baseline & center axis */}
         <line x1="56" y1="246" x2="344" y2="246" stroke="#BEBDB8" strokeWidth="1" />
@@ -226,7 +228,7 @@ function AtelierFlatSketch({
         </g>
 
         <text x="20" y="282" fontSize="9.5" fill="#787C82" fontFamily="IBM Plex Mono, monospace">
-          ARSENAL ATELIER · {Math.round(((angleDeg % 360) + 360) % 360)}°
+          ARSENAL STUDIO · {Math.round(((angleDeg % 360) + 360) % 360)}°
         </text>
         <text x="380" y="282" textAnchor="end" fontSize="9.5" fill="#787C82" fontFamily="IBM Plex Mono, monospace">
           FLAT SPEC
@@ -247,6 +249,10 @@ export function ProductVisual({
   accentHex,
 }: ProductVisualProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [imageUrl]);
 
   const showPlate = mode === 'plate' || !imageUrl || failed;
 

@@ -16,7 +16,7 @@ import {
 import { calculateCartQuote, filterAndSortProducts } from './src/shared/commerce.ts';
 import type { CategoryId, Coupon, InventoryRecord, Product } from './src/types/commerce.ts';
 
-const PORT = 3000;
+const PORT = process.env.RENDER ? Number(process.env.PORT) || 3000 : 3000;
 const ROOT_DIR = process.cwd();
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 
