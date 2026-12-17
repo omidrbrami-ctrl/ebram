@@ -1,0 +1,395 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Bookmark, Grid2x2, Grid3x3, List, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useI18n } from '../i18n';
+import { useStore } from '../store/useStore';
+import { CATEGORIES } from '../shared/catalog';
+import { filterAndSortProducts, type ProductFilterOptions } from '../shared/commerce';
+import type { CategoryId } from '../types/commerce';
+import { ProductCard } from '../components/ProductCard';
+import { SeoHead } from '../components/SeoHead';
+
+export function CatalogPage() {
+  const { locale, money, num, t } = useI18n();
+  const {
+    search,
+    products,
+    inventoryBySku,
+    compareIds,
+    clearCompare,
+    savedSearches,
+    toggleSavedSearch,
+    recordSearch,
+    navigate,
+    catalogLoading,
+  } = useStore();
+
+  const urlParams = useMemo(() => new URLSearchParams(search), [search]);
+  const [query, setQuery] = useState(urlParams.get('q') ?? '');
+  const [category, setCategory] = useState<CategoryId | 'all'>(
+    (urlParams.get('category') as CategoryId | 'all') || 'all',
+  );
+  const [brand, setBrand] = useState<string>('all');
+  const [material, setMaterial] = useState<string>('all');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [maxPriceUsd, setMaxPriceUsd] = useState<number>(400);
+  const [sort, setSort] = useState<NonNullable<ProductFilterOptions['sort']>>(
+    (urlParams.get('sort') as NonNullable<ProductFilterOptions['sort']>) || 'featured',
+  );
+  const [layout, setLayout] = useState<'grid3' | 'grid2' | 'list'>('grid3');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  useEffect(() => {
+    setQuery(urlParams.get('q') ?? '');
+    setCategory((urlParams.get('category') as CategoryId | 'all') || 'all');
+    const s = urlParams.get('sort');
+    if (s === 'newest' || s === 'price_asc' || s === 'price_desc' || s === 'name_asc' || s === 'featured') {
+      setSort(s);
+    }
+  }, [urlParams]);
+
+  const brands = useMemo(() => Array.from(new Set(products.map((p) => p.brand))).sort(), [products]);
+  const materials = useMemo(
+    () => Array.from(new Set(products.flatMap((p) => p.materials))).sort(),
+    [products],
+  );
+
+  const filtered = useMemo(
+    () =>
+      filterAndSortProducts(products, {
+        query,
+        category,
+        brand,
+        material,
+        inStockOnly,
+        maxPriceCents: maxPriceUsd * 100,
+        sort,
+        inventoryBySku,
+      }),
+    [products, query, category, brand, material, inStockOnly, maxPriceUsd, sort, inventoryBySku],
+  );
+
+  const resetFilters = () => {
+    setQuery('');
+    setCategory('all');
+    setBrand('all');
+    setMaterial('all');
+    setInStockOnly(false);
+    setMaxPriceUsd(400);
+    setSort('featured');
+    navigate('/shop');
+  };
+
+  const hasActiveFilters =
+    Boolean(query.trim()) ||
+    category !== 'all' ||
+    brand !== 'all' ||
+    material !== 'all' ||
+    inStockOnly ||
+    maxPriceUsd < 400;
+
+  const isSavedQuery =
+    query.trim().length > 1 &&
+    savedSearches.some((s) => s.toLowerCase() === query.trim().toLowerCase());
+
+  const activeCategoryObj = CATEGORIES.find((c) => c.id === category);
+
+  const filterPanel = (
+    <div className="space-y-8 text-sm">
+      {/* Category */}
+      <div className="space-y-3">
+        <p className="text-xs font-medium text-[#141517]">{t('Department', 'دسته‌بندی')}</p>
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => setCategory('all')}
+            className={`text-start py-1 text-xs ${
+              category === 'all' ? 'text-[#141517] font-semibold' : 'text-[#585B60] hover:text-[#141517]'
+            }`}
+          >
+            {t('All products', 'همه محصولات')} ({num(products.length)})
+          </button>
+          {CATEGORIES.map((c) => {
+            const count = products.filter((p) => p.category === c.id).length;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setCategory(c.id)}
+                className={`text-start py-1 text-xs flex justify-between ${
+                  category === c.id ? 'text-[#141517] font-semibold' : 'text-[#585B60] hover:text-[#141517]'
+                }`}
+              >
+                <span>{locale === 'fa' ? c.labelFa : c.labelEn}</span>
+                <span className="font-mono-num text-[#787C82]">{num(count)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Price */}
+      <div className="space-y-3 pt-6 border-t border-[#E2E3E0]">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-medium text-[#141517]">{t('Max price', 'سقف قیمت')}</span>
+          <span className="font-mono-num text-[#585B60]">{money(maxPriceUsd * 100)}</span>
+        </div>
+        <input
+          type="range"
+          min={20}
+          max={400}
+          step={10}
+          value={maxPriceUsd}
+          onChange={(e) => setMaxPriceUsd(Number(e.target.value))}
+          className="w-full accent-[#C8102E]"
+          aria-label={t('Maximum price', 'سقف قیمت')}
+        />
+      </div>
+
+      {/* Brand */}
+      <div className="space-y-2.5 pt-6 border-t border-[#E3E3DF]">
+        <label htmlFor="filter-brand" className="block text-xs font-medium text-[#111214]">
+          {t('Brand / Studio', 'برند / استودیو')}
+        </label>
+        <select
+          id="filter-brand"
+          value={brand}
+          onChange={(e) => setBrand(e.target.value)}
+          className="w-full px-3 py-2 text-xs bg-white border border-[#C9CBC6]"
+        >
+          <option value="all">{t('All brands', 'همه برندها')}</option>
+          {brands.map((b) => (
+            <option key={b} value={b}>
+              {b}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Material */}
+      <div className="space-y-2.5 pt-6 border-t border-[#E2E3E0]">
+        <label htmlFor="filter-material" className="block text-xs font-medium text-[#141517]">
+          {t('Material', 'متریال')}
+        </label>
+        <select
+          id="filter-material"
+          value={material}
+          onChange={(e) => setMaterial(e.target.value)}
+          className="w-full px-3 py-2 text-xs bg-white border border-[#C9CBC6]"
+        >
+          <option value="all">{t('All materials', 'همه متریال‌ها')}</option>
+          {materials.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Availability */}
+      <div className="pt-6 border-t border-[#E2E3E0]">
+        <label className="flex items-center gap-2 text-xs text-[#141517] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={inStockOnly}
+            onChange={(e) => setInStockOnly(e.target.checked)}
+            className="accent-[#C8102E]"
+          />
+          <span>{t('In stock only', 'فقط کالاهای موجود')}</span>
+        </label>
+      </div>
+
+      {hasActiveFilters && (
+        <button
+          type="button"
+          onClick={resetFilters}
+          className="text-xs text-[#C8102E] underline underline-offset-4"
+        >
+          {t('Reset all filters', 'پاک کردن همه فیلترها')}
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="max-w-[1440px] mx-auto px-4 md:px-8 pt-10 md:pt-14">
+      <SeoHead
+        title={
+          activeCategoryObj
+            ? locale === 'fa'
+              ? activeCategoryObj.labelFa
+              : activeCategoryObj.labelEn
+            : t('Catalog', 'کاتالوگ محصولات')
+        }
+      />
+
+      {/* Header */}
+      <div className="pb-8 border-b border-[#E2E3E0] space-y-3">
+        <p className="text-xs text-[#585B60]">
+          {t('Home', 'خانه')} / {t('Catalog', 'کاتالوگ')}
+          {activeCategoryObj ? ` / ${locale === 'fa' ? activeCategoryObj.labelFa : activeCategoryObj.labelEn}` : ''}
+        </p>
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <h1 className="font-display text-4xl md:text-5xl text-[#141517]">
+            {activeCategoryObj
+              ? locale === 'fa'
+                ? activeCategoryObj.labelFa
+                : activeCategoryObj.labelEn
+              : t('Complete Catalog', 'کاتالوگ کامل')}
+          </h1>
+          <p className="text-xs text-[#585B60] font-mono-num">
+            {t(`${num(filtered.length)} of ${num(products.length)} editions`, `${num(filtered.length)} از ${num(products.length)} اثر`)}
+          </p>
+        </div>
+      </div>
+
+      {/* Search & toolbar */}
+      <div className="py-5 border-b border-[#E2E3E0] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (query.trim()) recordSearch(query.trim());
+          }}
+          className="flex items-center gap-2 flex-1 max-w-md bg-white border border-[#C9CBC6] px-3 py-2"
+        >
+          <Search className="w-4 h-4 text-[#585B60] shrink-0" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('Filter by keyword, material, or SKU...', 'فیلتر بر اساس نام، متریال یا کد...')}
+            className="flex-1 text-xs bg-transparent focus:outline-none"
+          />
+          {query.trim().length > 1 && (
+            <button
+              type="button"
+              onClick={() => toggleSavedSearch(query)}
+              aria-label={t('Save search', 'ذخیره جستجو')}
+              className={isSavedQuery ? 'text-[#C8102E]' : 'text-[#787C82] hover:text-[#141517]'}
+            >
+              <Bookmark className="w-4 h-4" fill={isSavedQuery ? 'currentColor' : 'none'} />
+            </button>
+          )}
+        </form>
+
+        <div className="flex items-center justify-between md:justify-end gap-3">
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 text-xs border border-[#C9CBC6] bg-white"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{t('Filters', 'فیلترها')}</span>
+          </button>
+
+          <select
+            aria-label={t('Sort products', 'مرتب‌سازی')}
+            value={sort}
+            onChange={(e) => setSort(e.target.value as NonNullable<ProductFilterOptions['sort']>)}
+            className="px-3 py-2 text-xs bg-white border border-[#C9CBC6]"
+          >
+            <option value="featured">{t('Sort: Featured', 'مرتب‌سازی: برگزیده')}</option>
+            <option value="newest">{t('Sort: Newest', 'جدیدترین')}</option>
+            <option value="price_asc">{t('Price: Low to High', 'قیمت: کم به زیاد')}</option>
+            <option value="price_desc">{t('Price: High to Low', 'قیمت: زیاد به کم')}</option>
+            <option value="name_asc">{t('Name: A to Z', 'نام: الفبایی')}</option>
+          </select>
+
+          <div className="hidden sm:inline-flex items-center border border-[#C9CBC6] bg-white">
+            <button
+              type="button"
+              onClick={() => setLayout('grid3')}
+              aria-label="3-column grid"
+              className={`p-2 ${layout === 'grid3' ? 'bg-[#141517] text-white' : 'text-[#585B60]'}`}
+            >
+              <Grid3x3 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayout('grid2')}
+              aria-label="2-column grid"
+              className={`p-2 ${layout === 'grid2' ? 'bg-[#141517] text-white' : 'text-[#585B60]'}`}
+            >
+              <Grid2x2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayout('list')}
+              aria-label="List view"
+              className={`p-2 ${layout === 'list' ? 'bg-[#141517] text-white' : 'text-[#585B60]'}`}
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 pt-8">
+        <aside className={`${filtersOpen ? 'block' : 'hidden'} lg:block lg:col-span-3`}>
+          {filterPanel}
+        </aside>
+
+        <div className="lg:col-span-9">
+          {catalogLoading && filtered.length === 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="space-y-3">
+                  <div className="aspect-[4/3] bg-[#EFEFED] animate-pulse" />
+                  <div className="h-4 w-2/3 bg-[#EFEFED] animate-pulse" />
+                </div>
+              ))}
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="py-24 text-center border border-[#E2E3E0] bg-white space-y-4">
+              <p className="text-base text-[#141517]">
+                {t('No editions match your current filters.', 'هیچ اثری با فیلترهای انتخابی مطابقت ندارد.')}
+              </p>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-5 py-2.5 text-xs font-medium bg-[#141517] text-white hover:bg-[#C8102E]"
+              >
+                {t('Reset filters', 'بازنشانی فیلترها')}
+              </button>
+            </div>
+          ) : layout === 'list' ? (
+            <div className="border-t border-[#E2E3E0]">
+              {filtered.map((p) => (
+                <ProductCard key={p.id} product={p} layout="list" />
+              ))}
+            </div>
+          ) : (
+            <div
+              className={`grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-12 ${
+                layout === 'grid3' ? 'xl:grid-cols-3' : 'xl:grid-cols-2'
+              }`}
+            >
+              {filtered.map((p) => (
+                <ProductCard key={p.id} product={p} />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Compare floating bar */}
+      {compareIds.length > 0 && (
+        <div className="fixed bottom-5 end-5 z-30 bg-[#141517] text-white px-5 py-3 flex items-center gap-4 border border-[#2C2E33]">
+          <span className="text-xs font-mono-num">
+            {t(`${num(compareIds.length)} selected to compare`, `${num(compareIds.length)} مورد برای مقایسه`)}
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate('/compare')}
+            className="text-xs font-medium underline underline-offset-4"
+          >
+            {t('Compare now', 'مقایسه')}
+          </button>
+          <button type="button" onClick={clearCompare} aria-label={t('Clear comparison', 'پاک کردن')}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

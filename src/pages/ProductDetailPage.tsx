@@ -1,0 +1,973 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Check,
+  Heart,
+  Maximize2,
+  Minus,
+  Plus,
+  RotateCw,
+  Ruler,
+  Share2,
+  Star,
+  X,
+} from 'lucide-react';
+import {
+  addDoc,
+  collection,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  where,
+} from 'firebase/firestore';
+import { useAuth } from '../firebase/auth';
+import { OperationType, db, handleFirestoreError } from '../firebase/config';
+import { useI18n } from '../i18n';
+import { useStore } from '../store/useStore';
+import { ProductCard } from '../components/ProductCard';
+import { ProductVisual } from '../components/ProductVisual';
+import { SeoHead } from '../components/SeoHead';
+import { CATEGORIES } from '../shared/catalog';
+import type { ProductQuestion, Review } from '../types/commerce';
+
+export function ProductDetailPage({ slug }: { slug: string }) {
+  const { user, signInWithGoogle } = useAuth();
+  const { locale, money, num, formatDate, t } = useI18n();
+  const {
+    products,
+    vendors,
+    inventoryBySku,
+    addToCart,
+    wishlist,
+    toggleWishlist,
+    compareIds,
+    toggleCompare,
+    trackProductView,
+    navigate,
+    pushToast,
+  } = useStore();
+
+  const product = products.find((p) => p.slug === slug || p.id === slug);
+
+  const [variantIdx, setVariantIdx] = useState(0);
+  const [qty, setQty] = useState(1);
+  const [mediaMode, setMediaMode] = useState<'photo' | 'turntable' | 'plate'>('photo');
+  const [angleDeg, setAngleDeg] = useState(25);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  const [isSubscription, setIsSubscription] = useState(false);
+  const [intervalDays, setIntervalDays] = useState(60);
+  const [activeTab, setActiveTab] = useState<'specs' | 'shipping' | 'reviews' | 'qa'>('specs');
+  const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
+
+  // Reviews & Q&A from Firestore (zero fabricated entries)
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [questions, setQuestions] = useState<ProductQuestion[]>([]);
+  const [revRating, setRevRating] = useState(5);
+  const [revTitle, setRevTitle] = useState('');
+  const [revBody, setRevBody] = useState('');
+  const [qaInput, setQaInput] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const dragStartX = useRef<number | null>(null);
+
+  useEffect(() => {
+    setVariantIdx(0);
+    setQty(1);
+    setMediaMode('photo');
+    setIsSubscription(false);
+    if (product) trackProductView(product.id);
+  }, [product?.id, trackProductView]);
+
+  useEffect(() => {
+    if (!product) return;
+    void (async () => {
+      try {
+        const [rSnap, qSnap] = await Promise.all([
+          getDocs(query(collection(db, 'reviews'), where('productId', '==', product.id), limit(30))),
+          getDocs(query(collection(db, 'questions'), where('productId', '==', product.id), limit(30))),
+        ]);
+        setReviews(
+          rSnap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<Review, 'id'>) }))
+            .filter((r) => r.status === 'published'),
+        );
+        setQuestions(
+          qSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProductQuestion, 'id'>) })),
+        );
+      } catch {
+        setReviews([]);
+        setQuestions([]);
+      }
+    })();
+  }, [product?.id]);
+
+  const avgRating = useMemo(() => {
+    if (reviews.length === 0) return null;
+    return reviews.reduce((s, r) => s + r.rating, 0) / reviews.length;
+  }, [reviews]);
+
+  if (!product) {
+    return (
+      <div className="max-w-2xl mx-auto px-6 py-28 text-center space-y-4">
+        <h1 className="font-display text-4xl">{t('Edition not found', 'محصول یافت نشد')}</h1>
+        <p className="text-sm text-[#585B60]">
+          {t('The requested item may have been archived or moved.', 'ممکن است این محصول آرشیو یا جابه‌جا شده باشد.')}
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/shop')}
+          className="px-6 py-3 text-xs font-medium bg-[#141517] text-white"
+        >
+          {t('Return to catalog', 'بازگشت به کاتالوگ')}
+        </button>
+      </div>
+    );
+  }
+
+  const variant = product.variants[variantIdx] ?? product.variants[0];
+  const stock = inventoryBySku[variant.sku]?.availableStock ?? variant.defaultStock;
+  const vendor = vendors.find((v) => v.id === product.vendorId);
+  const title = locale === 'fa' ? product.titleFa : product.titleEn;
+  const description = locale === 'fa' ? product.descriptionFa : product.descriptionEn;
+  const highlights = locale === 'fa' ? product.highlightsFa : product.highlightsEn;
+  const isWished = wishlist.includes(product.id);
+  const isCompared = compareIds.includes(product.id);
+
+  const effectiveUnitCents =
+    isSubscription && product.subscriptionEligible
+      ? variant.priceCents - Math.round((variant.priceCents * product.subscriptionDiscountPct) / 100)
+      : variant.priceCents;
+
+  const related = products
+    .filter((p) => p.id !== product.id && (p.category === product.category || p.featured))
+    .slice(0, 3);
+  const bundlePartner = products.find((p) => p.id === 'ars-a01-sneaker-care-kit' && p.id !== product.id);
+  const categoryObj = CATEGORIES.find((c) => c.id === product.category);
+
+  const handleAdd = () => {
+    if (stock <= 0) return;
+    addToCart({
+      productId: product.id,
+      variantId: variant.id,
+      sku: variant.sku,
+      quantity: Math.min(qty, stock),
+      isSubscription: product.subscriptionEligible && isSubscription,
+      subscriptionIntervalDays: intervalDays,
+    });
+  };
+
+  const handleShare = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      pushToast({ message: t('Product link copied.', 'لینک محصول کپی شد.') });
+    } catch {
+      pushToast({ message: window.location.href });
+    }
+  };
+
+  const submitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !user.emailVerified) return;
+    if (revTitle.trim().length < 2 || revBody.trim().length < 5) return;
+    setSubmitting(true);
+    try {
+      // Check if user has a prior order containing this product for honest verifiedPurchase badge
+      let verifiedPurchase = false;
+      try {
+        const oSnap = await getDocs(
+          query(collection(db, 'orders'), where('userId', '==', user.uid), limit(20)),
+        );
+        verifiedPurchase = oSnap.docs.some((d) =>
+          Array.isArray(d.data().items)
+            ? d.data().items.some((i: { productId?: string }) => i.productId === product.id)
+            : false,
+        );
+      } catch {
+        verifiedPurchase = false;
+      }
+
+      const payload = {
+        productId: product.id,
+        userId: user.uid,
+        authorName: (user.displayName || 'Customer').slice(0, 80),
+        rating: revRating,
+        title: revTitle.trim().slice(0, 140),
+        body: revBody.trim().slice(0, 2000),
+        verifiedPurchase,
+        status: 'published' as const,
+        createdAt: serverTimestamp(),
+      };
+      const ref = await addDoc(collection(db, 'reviews'), payload);
+      setReviews((prev) => [{ ...payload, id: ref.id, createdAt: new Date() }, ...prev]);
+      setRevTitle('');
+      setRevBody('');
+      pushToast({ tone: 'ok', message: t('Review published.', 'دیدگاه شما ثبت شد.') });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'reviews');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const submitQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !user.emailVerified || qaInput.trim().length < 4) return;
+    setSubmitting(true);
+    try {
+      const payload = {
+        productId: product.id,
+        userId: user.uid,
+        authorName: (user.displayName || 'Customer').slice(0, 80),
+        question: qaInput.trim().slice(0, 800),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      const ref = await addDoc(collection(db, 'questions'), payload);
+      setQuestions((prev) => [{ ...payload, id: ref.id, createdAt: new Date() }, ...prev]);
+      setQaInput('');
+      pushToast({ tone: 'ok', message: t('Question submitted.', 'پرسش شما ثبت شد.') });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'questions');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const productJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.titleEn,
+    description: product.descriptionEn,
+    sku: variant.sku,
+    brand: { '@type': 'Brand', name: product.brand },
+    offers: {
+      '@type': 'Offer',
+      priceCurrency: 'USD',
+      price: (variant.priceCents / 100).toFixed(2),
+      availability: stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+    },
+  };
+
+  return (
+    <div className="max-w-[1440px] mx-auto px-4 md:px-8 pt-8 pb-20">
+      <SeoHead title={title} description={product.summaryEn} jsonLd={productJsonLd} />
+
+      {/* Breadcrumbs */}
+      <nav aria-label="Breadcrumb" className="text-xs text-[#585B60] pb-6 flex items-center gap-2 flex-wrap">
+        <button type="button" onClick={() => navigate('/')} className="hover:text-[#141517]">
+          {t('Home', 'خانه')}
+        </button>
+        <span>/</span>
+        <button type="button" onClick={() => navigate(`/shop?category=${product.category}`)} className="hover:text-[#111214]">
+          {categoryObj ? (locale === 'fa' ? categoryObj.labelFa : categoryObj.labelEn) : product.category}
+        </button>
+        <span>/</span>
+        <span className="text-[#141517]">{title}</span>
+      </nav>
+
+      {/* Main PDP Split: Sticky gallery left, Contiguous purchase module right */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+        {/* Gallery */}
+        <div className="lg:col-span-7 lg:sticky lg:top-24 space-y-4">
+          <div
+            className="relative bg-[#EFEFED] overflow-hidden select-none"
+            onPointerDown={(e) => {
+              if (mediaMode === 'turntable') dragStartX.current = e.clientX;
+            }}
+            onPointerMove={(e) => {
+              if (mediaMode === 'turntable' && dragStartX.current !== null) {
+                const dx = e.clientX - dragStartX.current;
+                dragStartX.current = e.clientX;
+                setAngleDeg((prev) => prev + dx * 0.9);
+              }
+            }}
+            onPointerUp={() => {
+              dragStartX.current = null;
+            }}
+          >
+            <div
+              onClick={() => mediaMode === 'photo' && setZoomed(!zoomed)}
+              className={
+                mediaMode === 'turntable'
+                  ? 'cursor-grab active:cursor-grabbing'
+                  : zoomed
+                  ? 'cursor-zoom-out scale-125 transition-transform duration-300'
+                  : 'cursor-zoom-in transition-transform duration-300'
+              }
+            >
+              <ProductVisual
+                imageUrl={variant.imageUrl ?? product.imageUrl}
+                plateKey={product.plateKey}
+                alt={title}
+                mode={mediaMode === 'photo' ? 'photo' : 'plate'}
+                angleDeg={mediaMode === 'turntable' ? angleDeg : 0}
+                accentHex={variant.colorHex}
+                aspectClass="aspect-[4/3]"
+              />
+            </div>
+
+            {mediaMode === 'photo' && product.imageUrl && (
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                aria-label={t('Fullscreen gallery', 'نمایش تمام‌صفحه')}
+                className="absolute bottom-4 end-4 w-10 h-10 bg-white/95 border border-[#E2E3E0] flex items-center justify-center text-[#141517]"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            )}
+            {mediaMode === 'turntable' && (
+              <div className="absolute bottom-4 start-4 end-4 flex items-center justify-between gap-4 bg-white/90 px-4 py-2 border border-[#E2E3E0]">
+                <span className="text-xs text-[#585B60] inline-flex items-center gap-1.5">
+                  <RotateCw className="w-3.5 h-3.5" />
+                  {t('Drag to inspect 360° elevation', 'برای چرخش ۳۶۰ درجه بکشید')}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  value={Math.round(((angleDeg % 360) + 360) % 360)}
+                  onChange={(e) => setAngleDeg(Number(e.target.value))}
+                  className="w-32 accent-[#C8102E]"
+                  aria-label="Rotation angle"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Media switcher tabs */}
+          <div className="grid grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setMediaMode('photo');
+                setZoomed(false);
+              }}
+              className={`border p-2 text-xs text-center transition-colors ${
+                mediaMode === 'photo' ? 'border-[#111214] bg-white font-medium' : 'border-[#E3E3DF] text-[#55585E]'
+              }`}
+            >
+              {t('Studio Photo', 'تصویر استودیویی')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMediaMode('turntable')}
+              className={`border p-2 text-xs text-center transition-colors ${
+                mediaMode === 'turntable' ? 'border-[#111214] bg-white font-medium' : 'border-[#E3E3DF] text-[#55585E]'
+              }`}
+            >
+              {t('360° Sketch', 'طراحی ۳۶۰ درجه')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMediaMode('plate')}
+              className={`border p-2 text-xs text-center transition-colors ${
+                mediaMode === 'plate' ? 'border-[#111214] bg-white font-medium' : 'border-[#E3E3DF] text-[#55585E]'
+              }`}
+            >
+              {t('Flat Pattern', 'الگوی فنی')}
+            </button>
+          </div>
+        </div>
+
+        {/* Contiguous Purchase Module */}
+        <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-6">
+          <div className="space-y-2 pb-6 border-b border-[#E2E3E0]">
+            <div className="flex items-center justify-between gap-2 text-xs text-[#585B60]">
+              <span>
+                {product.brand} · <span className="font-mono-num">{variant.sku}</span>
+              </span>
+              {avgRating !== null && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('reviews')}
+                  className="inline-flex items-center gap-1 text-[#141517] font-mono-num"
+                >
+                  <Star className="w-3.5 h-3.5 fill-current" />
+                  {avgRating.toFixed(1)} ({num(reviews.length)})
+                </button>
+              )}
+            </div>
+            <h1 className="font-display text-3xl md:text-4xl text-[#141517] leading-tight text-balance">
+              {title}
+            </h1>
+            <div className="pt-2 flex items-baseline gap-3 font-mono-num">
+              <span className="text-2xl text-[#141517]">{money(effectiveUnitCents)}</span>
+              {product.compareAtPriceCents && product.compareAtPriceCents > effectiveUnitCents && (
+                <span className="text-sm text-[#787C82] line-through">
+                  {money(product.compareAtPriceCents)}
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-[#585B60] leading-relaxed pt-2">{description}</p>
+          </div>
+
+          {/* Variants & Size Guide */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs gap-2 flex-wrap">
+              <span className="text-[#55585E]">
+                {t('Size / Color', 'سایز / رنگ')}:{' '}
+                <strong className="font-medium text-[#111214]">
+                  {locale === 'fa' ? variant.labelFa : variant.labelEn}
+                </strong>
+              </span>
+              <div className="flex items-center gap-3">
+                {product.category !== 'accessories' && (
+                  <button
+                    type="button"
+                    onClick={() => setSizeGuideOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[#111214] underline underline-offset-4 hover:text-[#C8102E]"
+                  >
+                    <Ruler className="w-3.5 h-3.5" />
+                    <span>{t('Size guide', 'راهنمای سایز')}</span>
+                  </button>
+                )}
+                <span className={stock > 0 ? (stock <= 4 ? 'text-[#8F5B00]' : 'text-[#135D3B]') : 'text-[#B42318]'}>
+                  {stock > 0
+                    ? t(`${num(stock)} available`, `${num(stock)} عدد موجود`)
+                    : t('Out of stock', 'ناموجود')}
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {product.variants.map((v, idx) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => {
+                    setVariantIdx(idx);
+                    setQty(1);
+                  }}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs border transition-colors ${
+                    idx === variantIdx
+                      ? 'border-[#111214] bg-[#111214] text-white'
+                      : 'border-[#C9CBC6] bg-white text-[#111214] hover:border-[#111214]'
+                  }`}
+                >
+                  <span
+                    className="w-3 h-3 rounded-full border border-white/50 shrink-0"
+                    style={{ backgroundColor: v.colorHex }}
+                  />
+                  <span className="font-mono-num">
+                    {product.category === 'accessories' ? (locale === 'fa' ? v.labelFa : v.labelEn) : v.size}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {sizeGuideOpen && product.category !== 'accessories' && (
+              <div className="bg-white border border-[#E3E3DF] p-4 text-xs space-y-2">
+                <p className="font-medium text-[#111214]">
+                  {product.category === 'footwear'
+                    ? t('Footwear EU Size Guide (Foot Length)', 'راهنمای سایز کفش (طول کف پا)')
+                    : t('Apparel Size Guide (cm)', 'راهنمای سایز پوشاک (سانتی‌متر)')}
+                </p>
+                {product.category === 'footwear' ? (
+                  <table className="w-full text-start font-mono-num border-t border-[#E3E3DF]">
+                    <thead>
+                      <tr className="text-[#55585E] border-b border-[#E3E3DF]">
+                        <th className="py-1.5 text-start font-normal">EU</th>
+                        <th className="py-1.5 text-start font-normal">UK</th>
+                        <th className="py-1.5 text-start font-normal">US</th>
+                        <th className="py-1.5 text-start font-normal">{t('Foot (cm)', 'طول پا')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E3E3DF]">
+                      {[
+                        ['40', '6.5', '7.5', '25.3'],
+                        ['41', '7.5', '8.5', '26.0'],
+                        ['42', '8', '9', '26.7'],
+                        ['43', '9', '10', '27.3'],
+                        ['44', '9.5', '10.5', '28.0'],
+                      ].map(([eu, uk, us, cm]) => (
+                        <tr key={eu}>
+                          <td className="py-1.5 font-medium">{eu}</td>
+                          <td className="py-1.5">{uk}</td>
+                          <td className="py-1.5">{us}</td>
+                          <td className="py-1.5">{cm} cm</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table className="w-full text-start font-mono-num border-t border-[#E3E3DF]">
+                    <thead>
+                      <tr className="text-[#55585E] border-b border-[#E3E3DF]">
+                        <th className="py-1.5 text-start font-normal">{t('Size', 'سایز')}</th>
+                        <th className="py-1.5 text-start font-normal">{t('Chest', 'دور سینه')}</th>
+                        <th className="py-1.5 text-start font-normal">{t('Waist', 'دور کمر')}</th>
+                        <th className="py-1.5 text-start font-normal">{t('Length', 'قد لباس')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E3E3DF]">
+                      {[
+                        ['S', '92–96', '78–82', '70'],
+                        ['M', '97–101', '83–87', '72'],
+                        ['L', '102–107', '88–93', '74'],
+                        ['XL', '108–114', '94–100', '76'],
+                      ].map(([sz, chest, waist, len]) => (
+                        <tr key={sz}>
+                          <td className="py-1.5 font-medium">{sz}</td>
+                          <td className="py-1.5">{chest}</td>
+                          <td className="py-1.5">{waist}</td>
+                          <td className="py-1.5">{len}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Subscription toggle (for eligible care kits / refills) */}
+          {product.subscriptionEligible && (
+            <div className="border border-[#E3E3DF] bg-white divide-y divide-[#E3E3DF] text-xs">
+              <label className="flex items-center justify-between p-3.5 cursor-pointer">
+                <span className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="purchase-type"
+                    checked={!isSubscription}
+                    onChange={() => setIsSubscription(false)}
+                    className="accent-[#C8102E]"
+                  />
+                  <span>{t('One-time purchase', 'خرید یک‌باره')}</span>
+                </span>
+                <span className="font-mono-num">{money(variant.priceCents)}</span>
+              </label>
+              <div className="p-3.5 space-y-2.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="inline-flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="purchase-type"
+                      checked={isSubscription}
+                      onChange={() => setIsSubscription(true)}
+                      className="accent-[#C8102E]"
+                    />
+                    <span>
+                      {t(
+                        `Subscribe & save ${product.subscriptionDiscountPct}%`,
+                        `اشتراک دوره‌ای (${product.subscriptionDiscountPct}٪ تخفیف)`,
+                      )}
+                    </span>
+                  </span>
+                  <span className="font-mono-num text-[#135D3B]">
+                    {money(
+                      variant.priceCents -
+                        Math.round((variant.priceCents * product.subscriptionDiscountPct) / 100),
+                    )}
+                  </span>
+                </label>
+                {isSubscription && (
+                  <select
+                    value={intervalDays}
+                    onChange={(e) => setIntervalDays(Number(e.target.value))}
+                    className="w-full px-3 py-1.5 border border-[#C9CBC6] bg-[#F7F7F5]"
+                  >
+                    <option value={30}>{t('Deliver every 30 days', 'ارسال هر ۳۰ روز')}</option>
+                    <option value={60}>{t('Deliver every 60 days', 'ارسال هر ۶۰ روز')}</option>
+                    <option value={90}>{t('Deliver every 90 days', 'ارسال هر ۹۰ روز')}</option>
+                  </select>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Quantity + Primary Buy CTA */}
+          <div className="flex gap-3">
+            <div className="inline-flex items-center border border-[#C9CBC6] bg-white">
+              <button
+                type="button"
+                onClick={() => setQty((q) => Math.max(1, q - 1))}
+                aria-label={t('Decrease quantity', 'کاهش')}
+                className="w-11 h-12 flex items-center justify-center hover:bg-[#F7F7F5]"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <span className="w-10 text-center text-sm font-mono-num">{num(qty)}</span>
+              <button
+                type="button"
+                onClick={() => setQty((q) => Math.min(Math.max(1, stock), 20, q + 1))}
+                aria-label={t('Increase quantity', 'افزایش')}
+                className="w-11 h-12 flex items-center justify-center hover:bg-[#F7F7F5]"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={stock <= 0}
+              onClick={handleAdd}
+              className="flex-1 h-12 px-6 text-sm font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] disabled:bg-[#C9CBC6] transition-colors"
+            >
+              {stock <= 0
+                ? t('Out of stock', 'ناموجود')
+                : `${t('Add to bag', 'افزودن به سبد')} · ${money(effectiveUnitCents * qty)}`}
+            </button>
+          </div>
+
+          {/* Secondary utility actions */}
+          <div className="flex items-center justify-between gap-4 pt-1 text-xs text-[#55585E]">
+            <button
+              type="button"
+              onClick={() => toggleWishlist(product.id)}
+              className={`inline-flex items-center gap-1.5 hover:text-[#111214] ${isWished ? 'text-[#C8102E]' : ''}`}
+            >
+              <Heart className="w-4 h-4" fill={isWished ? 'currentColor' : 'none'} />
+              <span>{isWished ? t('Saved', 'ذخیره‌شده') : t('Save to list', 'ذخیره')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleCompare(product.id)}
+              className={`inline-flex items-center gap-1.5 hover:text-[#111214] ${isCompared ? 'text-[#C8102E]' : ''}`}
+            >
+              <ArrowLeftRight className="w-4 h-4" />
+              <span>{isCompared ? t('In comparison', 'در لیست مقایسه') : t('Compare', 'مقایسه')}</span>
+            </button>
+            <button type="button" onClick={handleShare} className="inline-flex items-center gap-1.5 hover:text-[#111214]">
+              <Share2 className="w-4 h-4" />
+              <span>{t('Share', 'اشتراک‌گذاری')}</span>
+            </button>
+          </div>
+
+          {/* Highlights */}
+          <div className="pt-6 border-t border-[#E3E3DF] space-y-2.5">
+            {highlights.map((h, i) => (
+              <p key={i} className="text-xs text-[#55585E] flex items-start gap-2">
+                <Check className="w-3.5 h-3.5 text-[#C8102E] shrink-0 mt-0.5" />
+                <span>{h}</span>
+              </p>
+            ))}
+          </div>
+
+          {/* Vendor & assurance line */}
+          <div className="pt-5 border-t border-[#E2E3E0] text-xs text-[#585B60] space-y-1">
+            {vendor && (
+              <p>
+                {t('Fulfilled with', 'استودیو سازنده')}:{' '}
+                <strong className="font-medium text-[#141517]">
+                  {locale === 'fa' ? vendor.nameFa : vendor.nameEn}
+                </strong>{' '}
+                ({vendor.city})
+              </p>
+            )}
+            <p>
+              {t(
+                `${product.warrantyMonths}-month warranty · ${product.returnDays}-day returns · Estimated dispatch 3–6 business days`,
+                `گارانتی ${num(product.warrantyMonths)} ماهه · بازگشت تا ${num(product.returnDays)} روز · ارسال ۳ تا ۶ روز کاری`,
+              )}
+            </p>
+          </div>
+
+          {/* Frequently Bought Together */}
+          {bundlePartner && (
+            <div className="pt-6 border-t border-[#E2E3E0] space-y-3">
+              <p className="text-xs font-medium text-[#141517]">
+                {t('Frequently bought together', 'معمولاً با هم خریداری می‌شوند')}
+              </p>
+              <div className="p-4 bg-white border border-[#E2E3E0] flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[#141517] truncate">
+                    {locale === 'fa' ? bundlePartner.titleFa : bundlePartner.titleEn}
+                  </p>
+                  <p className="text-xs text-[#585B60] font-mono-num">
+                    + {money(bundlePartner.basePriceCents)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleAdd();
+                    addToCart(
+                      {
+                        productId: bundlePartner.id,
+                        variantId: bundlePartner.variants[0].id,
+                        sku: bundlePartner.variants[0].sku,
+                        quantity: 1,
+                      },
+                      false,
+                    );
+                  }}
+                  className="px-3.5 py-2 text-xs border border-[#141517] text-[#141517] hover:bg-[#141517] hover:text-white transition-colors whitespace-nowrap"
+                >
+                  {t('Add both', 'افزودن هر دو')}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Detail Tabs: Specs / Shipping / Reviews / Q&A */}
+      <section className="mt-20 pt-10 border-t border-[#E2E3E0]">
+        <div className="flex items-center gap-8 border-b border-[#E2E3E0] overflow-x-auto">
+          {(
+            [
+              ['specs', t('Specifications', 'مشخصات فنی')],
+              ['shipping', t('Shipping & Returns', 'ارسال و بازگشت')],
+              ['reviews', `${t('Reviews', 'دیدگاه‌ها')} (${num(reviews.length)})`],
+              ['qa', `${t('Q&A', 'پرسش و پاسخ')} (${num(questions.length)})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`pb-3.5 text-sm whitespace-nowrap border-b-2 transition-colors ${
+                activeTab === id
+                  ? 'border-[#141517] text-[#141517] font-medium'
+                  : 'border-transparent text-[#585B60] hover:text-[#141517]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="pt-8 max-w-4xl">
+          {activeTab === 'specs' && (
+            <div className="space-y-4">
+              <dl className="divide-y divide-[#E2E3E0] border-b border-[#E2E3E0]">
+                {product.specs.map((s, idx) => (
+                  <div key={idx} className="py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+                    <dt className="text-[#585B60]">{locale === 'fa' ? s.labelFa : s.labelEn}</dt>
+                    <dd className="sm:col-span-2 text-[#141517] font-mono-num">
+                      {locale === 'fa' ? s.valueFa : s.valueEn}
+                    </dd>
+                  </div>
+                ))}
+                <div className="py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+                  <dt className="text-[#585B60]">{t('Warranty', 'گارانتی')}</dt>
+                  <dd className="sm:col-span-2 text-[#141517]">
+                    {t(`${product.warrantyMonths} months`, `${num(product.warrantyMonths)} ماه`)}
+                  </dd>
+                </div>
+              </dl>
+              <p className="text-xs text-[#787C82]">
+                {t(
+                  'Reference catalog specifications; administrators can update exact measurements from the Operations Console.',
+                  'مشخصات مرجع کاتالوگ؛ مدیران می‌توانند مقادیر دقیق را در پنل مدیریت به‌روزرسانی کنند.',
+                )}
+              </p>
+            </div>
+          )}
+
+          {activeTab === 'shipping' && (
+            <div className="space-y-4 text-sm text-[#585B60] leading-relaxed">
+              <p>
+                {t(
+                  'Standard tracked courier shipping is $14 USD equivalent (3–6 business days) and complimentary on orders above $200 USD equivalent. Express Air (1–3 days) and VIP Boutique Courier (1–2 days) are selectable during checkout.',
+                  'هزینه ارسال استاندارد با رهگیری معادل ۱۴ دلار (۳ تا ۶ روز کاری) و برای سفارش‌های بالای ۲۰۰ دلار رایگان است. ارسال سریع هوایی (۱ تا ۳ روز) و پیک ویژه بوتیک در مرحله تسویه قابل انتخاب هستند.',
+                )}
+              </p>
+              <p>
+                {t(
+                  'Unworn apparel and footwear may be exchanged for another size or returned within 30 days of delivery in original packaging with tags from Account → Orders.',
+                  'پوشاک و کفش‌های استفاده‌نشده تا ۳۰ روز پس از تحویل در بسته‌بندی اصلی همراه با تگ از بخش حساب کاربری ← سفارش‌ها قابل تعویض سایز یا مرجوعی هستند.',
+                )}
+              </p>
+            </div>
+          )}
+
+          {activeTab === 'reviews' && (
+            <div className="space-y-10">
+              {reviews.length === 0 ? (
+                <p className="text-sm text-[#55585E]">
+                  {t(
+                    'No customer reviews yet. We never publish placeholder or fabricated reviews.',
+                    'هنوز دیدگاهی برای این محصول ثبت نشده است. هیچ نظر ساختگی در آرسنال نمایش داده نمی‌شود.',
+                  )}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#E2E3E0]">
+                  {reviews.map((r) => (
+                    <article key={r.id} className="py-5 space-y-2">
+                      <div className="flex items-center justify-between gap-4 text-xs text-[#585B60]">
+                        <span>
+                          <strong className="text-[#141517] font-medium">{r.authorName}</strong>
+                          {r.verifiedPurchase && ` · ${t('Verified purchase', 'خریدار تأییدشده')}`}
+                        </span>
+                        <span className="font-mono-num">{formatDate(r.createdAt)}</span>
+                      </div>
+                      <div className="flex items-center gap-1 text-[#141517]">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                          <Star key={i} className="w-3.5 h-3.5" fill={i < r.rating ? 'currentColor' : 'none'} />
+                        ))}
+                      </div>
+                      <h3 className="text-sm font-medium text-[#141517]">{r.title}</h3>
+                      <p className="text-sm text-[#585B60] leading-relaxed">{r.body}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-6 border-t border-[#E2E3E0]">
+                {user ? (
+                  <form onSubmit={submitReview} className="space-y-4 max-w-xl">
+                    <h3 className="text-base font-medium text-[#141517]">
+                      {t('Write a review', 'ثبت دیدگاه')}
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setRevRating(n)}
+                          aria-label={`${n} stars`}
+                          className={`p-1 ${n <= revRating ? 'text-[#141517]' : 'text-[#C9CBC6]'}`}
+                        >
+                          <Star className="w-5 h-5" fill={n <= revRating ? 'currentColor' : 'none'} />
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={140}
+                      value={revTitle}
+                      onChange={(e) => setRevTitle(e.target.value)}
+                      placeholder={t('Summary headline', 'عنوان کوتاه دیدگاه')}
+                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#C9CBC6]"
+                    />
+                    <textarea
+                      required
+                      minLength={5}
+                      maxLength={2000}
+                      rows={4}
+                      value={revBody}
+                      onChange={(e) => setRevBody(e.target.value)}
+                      placeholder={t('Share material, fit, or finish impressions...', 'تجربه خود را بنویسید...')}
+                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#C9CBC6]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-6 py-2.5 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6]"
+                    >
+                      {t('Publish review', 'ارسال دیدگاه')}
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void signInWithGoogle()}
+                    className="px-5 py-2.5 text-xs font-medium border border-[#111214] text-[#111214] hover:bg-[#111214] hover:text-white transition-colors"
+                  >
+                    {t('Sign in with Google to write a review', 'برای ثبت دیدگاه وارد شوید')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'qa' && (
+            <div className="space-y-8">
+              {questions.length === 0 ? (
+                <p className="text-sm text-[#55585E]">
+                  {t('No questions asked yet.', 'هنوز پرسشی ثبت نشده است.')}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#E3E3DF]">
+                  {questions.map((q) => (
+                    <div key={q.id} className="py-5 space-y-2">
+                      <p className="text-sm font-medium text-[#111214]">{q.question}</p>
+                      <p className="text-xs text-[#787C82]">
+                        {q.authorName} · {formatDate(q.createdAt)}
+                      </p>
+                      {q.answer ? (
+                        <div className="mt-3 p-4 bg-white border border-[#E3E3DF] text-sm text-[#55585E]">
+                          <p className="text-xs font-medium text-[#111214] mb-1">
+                            {q.answeredBy || t('Arsenal Specialist', 'کارشناس آرسنال')}
+                          </p>
+                          {q.answer}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#8F5B00]">{t('Awaiting staff response.', 'در انتظار پاسخ کارشناس.')}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-6 border-t border-[#E3E3DF]">
+                {user ? (
+                  <form onSubmit={submitQuestion} className="flex flex-col sm:flex-row gap-3 max-w-xl">
+                    <input
+                      type="text"
+                      required
+                      minLength={4}
+                      maxLength={800}
+                      value={qaInput}
+                      onChange={(e) => setQaInput(e.target.value)}
+                      placeholder={t('Ask a question about fit, material, or stock...', 'پرسش خود را درباره سایز، جنس یا موجودی بنویسید...')}
+                      className="flex-1 px-3.5 py-2.5 text-sm bg-white border border-[#C9CBC6]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-5 py-2.5 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] whitespace-nowrap"
+                    >
+                      {t('Ask question', 'ارسال پرسش')}
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void signInWithGoogle()}
+                    className="px-5 py-2.5 text-xs font-medium border border-[#141517] text-[#141517]"
+                  >
+                    {t('Sign in to ask a question', 'برای ارسال پرسش وارد شوید')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Related */}
+      {related.length > 0 && (
+        <section className="mt-20 pt-10 border-t border-[#E2E3E0]">
+          <h2 className="font-display text-3xl text-[#141517] mb-8">
+            {t('Related Editions', 'آثار مرتبط')}
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+            {related.map((p) => (
+              <ProductCard key={p.id} product={p} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Fullscreen Lightbox */}
+      {lightboxOpen && product.imageUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-[#141517]/95 flex items-center justify-center p-6"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setLightboxOpen(false)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(false)}
+            aria-label={t('Close fullscreen', 'بستن')}
+            className="absolute top-6 end-6 w-11 h-11 bg-white/10 text-white flex items-center justify-center"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={variant.imageUrl ?? product.imageUrl}
+            alt={title}
+            referrerPolicy="no-referrer"
+            className="max-h-[90vh] max-w-[90vw] object-contain"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

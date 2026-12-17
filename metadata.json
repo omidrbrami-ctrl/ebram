@@ -1,0 +1,6 @@
+{
+  "name": "Kavan — Architectural Objects & Commerce",
+  "description": "Minimalist digital commerce ecosystem for architectural lighting, studio acoustics, timepieces, and interior objects with multi-vendor marketplace, operations console, and Persian RTL support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
