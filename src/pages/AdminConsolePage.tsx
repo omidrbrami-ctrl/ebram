@@ -38,7 +38,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, formatFriendlyFirestoreError } from '../firebase/config';
-import { useAuth } from '../firebase/auth';
+import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { STAFF_ROLE_LABELS } from '../shared/catalog';
@@ -140,7 +140,7 @@ const PAYMENT_STATUSES: PaymentStatus[] = [
 ];
 
 export function AdminConsolePage() {
-  const { user, profile, staffRole, isStaff, isAdmin, isSuperAdmin, authReady, signInWithGoogle } = useAuth();
+  const { user, profile, staffRole, isStaff, isAdmin, isSuperAdmin, authReady, signingIn, signInWithGoogle } = useAuth();
   const { t, locale, setLocale, money, num, formatDate } = useI18n();
   const {
     navigate,
@@ -499,13 +499,17 @@ export function AdminConsolePage() {
             </p>
           </div>
           {!user ? (
-            <button
-              type="button"
-              onClick={() => void signInWithGoogle()}
-              className="w-full py-2.5 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E]"
-            >
-              {t('Sign in with Google', 'ورود با گوگل')}
-            </button>
+            <div className="space-y-3">
+              <AuthErrorNotice className="text-start" />
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => void signInWithGoogle()}
+                className="w-full py-2.5 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] disabled:opacity-60"
+              >
+                {signingIn ? t('Signing in...', 'در حال اتصال به گوگل...') : t('Sign in with Google', 'ورود با گوگل')}
+              </button>
+            </div>
           ) : (
             <p className="text-[11px] font-mono-num text-[#787C82]">{user.email}</p>
           )}

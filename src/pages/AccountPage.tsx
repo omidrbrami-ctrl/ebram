@@ -12,7 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { useAuth } from '../firebase/auth';
+import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { OperationType, db, handleFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
@@ -33,7 +33,7 @@ type AccountTab =
   | 'security';
 
 export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountTab }) {
-  const { user, profile, isStaff, staffRole, signInWithGoogle, signOut, updateProfileFields, authError } = useAuth();
+  const { user, profile, isStaff, staffRole, signingIn, signInWithGoogle, signOut, updateProfileFields } = useAuth();
   const { locale, setLocale, currency, setCurrency, money, num, formatDate, t } = useI18n();
   const { products, wishlist, recentlyViewed, navigate, pushToast } = useStore();
 
@@ -111,13 +111,14 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
             'برای مشاهده سفارش‌ها، پیگیری مرسوله، مدیریت نشانی‌ها، اشتراک‌ها و تیکت‌های پشتیبانی با حساب گوگل وارد شوید.',
           )}
         </p>
-        {authError && <p className="text-xs text-[#B42318]">{authError}</p>}
+        <AuthErrorNotice className="text-start" />
         <button
           type="button"
+          disabled={signingIn}
           onClick={() => void signInWithGoogle()}
-          className="px-7 py-3.5 text-sm font-medium bg-[#141517] text-white hover:bg-[#C8102E] transition-colors"
+          className="px-7 py-3.5 text-sm font-medium bg-[#141517] text-white hover:bg-[#C8102E] disabled:opacity-60 transition-colors"
         >
-          {t('Continue with Google', 'ورود با حساب گوگل')}
+          {signingIn ? t('Signing in...', 'در حال اتصال به گوگل...') : t('Continue with Google', 'ورود با حساب گوگل')}
         </button>
       </div>
     );

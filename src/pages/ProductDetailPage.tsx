@@ -22,7 +22,7 @@ import {
   serverTimestamp,
   where,
 } from 'firebase/firestore';
-import { useAuth } from '../firebase/auth';
+import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { OperationType, db, handleFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
@@ -879,13 +879,16 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                     </button>
                   </form>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => void signInWithGoogle()}
-                    className="px-5 py-2.5 text-xs font-medium border border-[#111214] text-[#111214] hover:bg-[#111214] hover:text-white transition-colors"
-                  >
-                    {t('Sign in with Google to write a review', 'برای ثبت دیدگاه وارد شوید')}
-                  </button>
+                  <div className="space-y-3 max-w-md">
+                    <AuthErrorNotice />
+                    <button
+                      type="button"
+                      onClick={() => void signInWithGoogle()}
+                      className="px-5 py-2.5 text-xs font-medium border border-[#111214] text-[#111214] hover:bg-[#111214] hover:text-white transition-colors"
+                    >
+                      {t('Sign in with Google to write a review', 'برای ثبت دیدگاه وارد شوید')}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -942,13 +945,16 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                     </button>
                   </form>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => void signInWithGoogle()}
-                    className="px-5 py-2.5 text-xs font-medium border border-[#141517] text-[#141517]"
-                  >
-                    {t('Sign in to ask a question', 'برای ارسال پرسش وارد شوید')}
-                  </button>
+                  <div className="space-y-3 max-w-md">
+                    <AuthErrorNotice />
+                    <button
+                      type="button"
+                      onClick={() => void signInWithGoogle()}
+                      className="px-5 py-2.5 text-xs font-medium border border-[#141517] text-[#141517]"
+                    >
+                      {t('Sign in to ask a question', 'برای ارسال پرسش وارد شوید')}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

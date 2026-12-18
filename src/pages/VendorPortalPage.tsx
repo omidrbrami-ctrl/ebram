@@ -10,7 +10,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { useAuth } from '../firebase/auth';
+import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { OperationType, db, handleFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
@@ -233,6 +233,7 @@ export function VendorPortalPage() {
               <p className="text-sm text-[#585B60]">
                 {t('Sign in with Google to submit a vendor onboarding application.', 'برای ثبت درخواست فروشندگی با حساب گوگل وارد شوید.')}
               </p>
+              <AuthErrorNotice />
               <button type="button" onClick={() => void signInWithGoogle()} className="px-6 py-3 text-xs font-medium bg-[#141517] text-white">
                 {t('Sign in with Google', 'ورود با گوگل')}
               </button>

@@ -9,7 +9,7 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { useAuth } from '../firebase/auth';
+import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { db, formatFriendlyFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
@@ -478,6 +478,7 @@ export function CheckoutPage() {
                         'برای حفظ امنیت سفارش، رزرو دقیق موجودی و صدور شناسه پرداخت معتبر، با حساب گوگل وارد شوید.',
                       )}
                     </p>
+                    <AuthErrorNotice />
                     <button
                       type="button"
                       onClick={() => void signInWithGoogle()}
