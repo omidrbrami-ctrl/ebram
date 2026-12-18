@@ -3,13 +3,17 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  Copy,
   Database,
+  Edit3,
   Eye,
   EyeOff,
   Lock,
+  Megaphone,
   Plus,
   Send,
   Shield,
+  Shuffle,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -24,11 +28,12 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { BOOTSTRAP_ADMIN_EMAIL, db, formatFriendlyFirestoreError } from '../../firebase/config';
 import { useI18n } from '../../i18n';
 import { STAFF_ROLE_LABELS } from '../../shared/catalog';
-import { formatStatusLabel, sanitizeId } from '../../shared/commerce';
+import { formatStatusLabel, formatTopicCategoryLabel, sanitizeId } from '../../shared/commerce';
 import type {
   AdminMember,
   AuditLog,
@@ -79,6 +84,8 @@ interface AdminGrowthCmsProps {
   admins: AdminMember[];
   auditLogs: AuditLog[];
   firestoreInitialized: boolean;
+  catalogProductCount?: number;
+  catalogSkuCount?: number;
   onInitializeCatalog: () => Promise<void>;
   onAudit: (action: string, entityType: string, entityId: string, summary: string) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -134,6 +141,8 @@ export function AdminGrowthCms({
   admins,
   auditLogs,
   firestoreInitialized,
+  catalogProductCount = 14,
+  catalogSkuCount = 56,
   onInitializeCatalog,
   onAudit,
   onRefresh,
@@ -144,13 +153,23 @@ export function AdminGrowthCms({
   const [busy, setBusy] = useState(false);
 
   // Marketing: Coupon form
+  const [cpEditingCode, setCpEditingCode] = useState<string | null>(null);
   const [cpCode, setCpCode] = useState('');
   const [cpType, setCpType] = useState<Coupon['type']>('percent');
   const [cpValue, setCpValue] = useState('15');
-  const [cpMinUsd, setCpMinUsd] = useState('100');
+  const [cpMinUsd, setCpMinUsd] = useState('0');
   const [cpMaxUses, setCpMaxUses] = useState('');
+  const [cpVisibility, setCpVisibility] = useState<'private' | 'public'>('private');
+  const [cpAllowedEmail, setCpAllowedEmail] = useState('');
+  const [cpStartsAt, setCpStartsAt] = useState('');
+  const [cpExpiresAt, setCpExpiresAt] = useState('');
+  const [cpNote, setCpNote] = useState('');
   const [cpNoStack, setCpNoStack] = useState(true);
   const [cpActive, setCpActive] = useState(true);
+  const [cpPublishBanner, setCpPublishBanner] = useState(false);
+  const [cpBannerFa, setCpBannerFa] = useState('');
+  const [cpBannerEn, setCpBannerEn] = useState('');
+  const [confirmDeleteCoupon, setConfirmDeleteCoupon] = useState<string | null>(null);
 
   // Marketing: Campaign form
   const [campId, setCampId] = useState('');
@@ -238,46 +257,284 @@ export function AdminGrowthCms({
   }, [tab, selectedTicketId, onNotify]);
 
   // -------------------- Marketing Handlers --------------------
+  const resetCouponForm = () => {
+    setCpEditingCode(null);
+    setCpCode('');
+    setCpType('percent');
+    setCpValue('15');
+    setCpMinUsd('0');
+    setCpMaxUses('');
+    setCpVisibility('private');
+    setCpAllowedEmail('');
+    setCpStartsAt('');
+    setCpExpiresAt('');
+    setCpNote('');
+    setCpNoStack(true);
+    setCpActive(true);
+    setCpPublishBanner(false);
+    setCpBannerFa('');
+    setCpBannerEn('');
+  };
+
+  const generateRandomCouponCode = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    let suffix = '';
+    for (let i = 0; i < bytes.length; i++) {
+      suffix += alphabet[bytes[i] % alphabet.length];
+    }
+    setCpEditingCode(null);
+    setCpCode(`ARS-${suffix}`);
+  };
+
+  const buildDefaultBannerCopy = (params: {
+    code: string;
+    type: Coupon['type'];
+    value: number;
+    minSubtotalCents: number;
+    expiresAt?: string;
+  }) => {
+    const minNoteEn = params.minSubtotalCents > 0 ? ` on orders $${(params.minSubtotalCents / 100).toFixed(0)}+` : '';
+    const minNoteFa = params.minSubtotalCents > 0 ? ` برای سفارش‌های بالای ${(params.minSubtotalCents / 100).toFixed(0)} دلار` : '';
+    const benefitEn =
+      params.type === 'percent'
+        ? `${params.value}% off`
+        : params.type === 'fixed'
+        ? `$${(params.value / 100).toFixed(params.value % 100 === 0 ? 0 : 2)} off`
+        : 'free standard shipping';
+    const benefitFa =
+      params.type === 'percent'
+        ? `${num(params.value)}٪ تخفیف`
+        : params.type === 'fixed'
+        ? `${num(Math.round(params.value / 100))} دلار تخفیف`
+        : 'ارسال استاندارد رایگان';
+    return {
+      en: `Special offer: Use ${params.code} for ${benefitEn}${minNoteEn}.`,
+      fa: `پیشنهاد ویژه: با کد ${params.code}، ${benefitFa}${minNoteFa} بگیرید.`,
+    };
+  };
+
+  const getCouponLiveStatus = (c: Coupon): { label: string; className: string } => {
+    if (!c.active) return { label: t('Paused', 'متوقف'), className: 'text-[#787C82]' };
+    const now = Date.now();
+    if (c.startsAt) {
+      const sMs = /^\d{4}-\d{2}-\d{2}$/.test(c.startsAt.trim())
+        ? new Date(`${c.startsAt.trim()}T00:00:00.000Z`).getTime()
+        : new Date(c.startsAt).getTime();
+      if (!Number.isNaN(sMs) && sMs > now) {
+        return { label: t('Scheduled', 'زمان‌بندی‌شده'), className: 'text-[#9A6700]' };
+      }
+    }
+    if (c.expiresAt) {
+      const eMs = /^\d{4}-\d{2}-\d{2}$/.test(c.expiresAt.trim())
+        ? new Date(`${c.expiresAt.trim()}T23:59:59.999Z`).getTime()
+        : new Date(c.expiresAt).getTime();
+      if (!Number.isNaN(eMs) && eMs < now) {
+        return { label: t('Expired', 'منقضی‌شده'), className: 'text-[#B42318]' };
+      }
+    }
+    if (c.maxUses && c.maxUses > 0 && (c.usedCount ?? 0) >= c.maxUses) {
+      return { label: t('Exhausted', 'تکمیل ظرفیت'), className: 'text-[#B42318]' };
+    }
+    return { label: t('Active', 'فعال'), className: 'text-[#135D3B]' };
+  };
+
+  const handleEditCoupon = (c: Coupon) => {
+    setCpEditingCode(c.code);
+    setCpCode(c.code);
+    setCpType(c.type);
+    setCpValue(c.type === 'fixed' ? String(c.value / 100) : String(c.value));
+    setCpMinUsd(String(c.minSubtotalCents / 100));
+    setCpMaxUses(c.maxUses ? String(c.maxUses) : '');
+    setCpVisibility(c.visibility ?? 'private');
+    setCpAllowedEmail(c.allowedEmail ?? '');
+    setCpStartsAt(c.startsAt ? c.startsAt.slice(0, 10) : '');
+    setCpExpiresAt(c.expiresAt ? c.expiresAt.slice(0, 10) : '');
+    setCpNote(c.note ?? '');
+    setCpNoStack(Boolean(c.noStacking));
+    setCpActive(Boolean(c.active));
+    setCpPublishBanner(cms.announcementCode === c.code && cms.announcementEnabled);
+    setCpBannerFa(cms.announcementCode === c.code ? cms.announcementFa : '');
+    setCpBannerEn(cms.announcementCode === c.code ? cms.announcementEn : '');
+  };
+
+  const handleCopyCouponCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      onNotify(t(`Copied ${code}.`, `کد ${code} کپی شد.`), 'ok');
+    } catch {
+      onNotify(t(`Code: ${code}`, `کد تخفیف: ${code}`), 'neutral');
+    }
+  };
+
   const handleSaveCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageMarketing) return;
-    const code = cpCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    const code = (cpEditingCode ?? cpCode).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (code.length < 3 || code.length > 40) {
       onNotify(t('Coupon code must be 3–40 uppercase characters.', 'کد تخفیف باید ۳ تا ۴۰ کاراکتر انگلیسی باشد.'), 'danger');
       return;
     }
     const rawVal = Number(cpValue);
+    if (cpType !== 'free_shipping' && (!Number.isFinite(rawVal) || rawVal <= 0)) {
+      onNotify(t('Enter a discount value greater than zero.', 'مقدار تخفیف باید بیشتر از صفر باشد.'), 'danger');
+      return;
+    }
+    const allowedEmail = cpAllowedEmail.trim().toLowerCase();
+    if (allowedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedEmail)) {
+      onNotify(t('Enter a valid customer email address or leave blank.', 'یک ایمیل معتبر وارد کنید یا فیلد را خالی بگذارید.'), 'danger');
+      return;
+    }
+    const startsAt = cpStartsAt.trim();
+    const expiresAt = cpExpiresAt.trim();
+    if (startsAt && expiresAt && startsAt > expiresAt) {
+      onNotify(t('Expiry date must be on or after the start date.', 'تاریخ انقضا باید هم‌زمان یا بعد از تاریخ شروع باشد.'), 'danger');
+      return;
+    }
     const value =
       cpType === 'free_shipping'
         ? 0
         : cpType === 'fixed'
         ? Math.max(0, Math.round(rawVal * 100))
-        : Math.max(0, Math.min(80, Math.round(rawVal)));
+        : Math.max(1, Math.min(80, Math.round(rawVal)));
     const minSubtotalCents = Math.max(0, Math.round(Number(cpMinUsd || 0) * 100));
     const maxUses = cpMaxUses.trim() ? Math.max(0, Math.trunc(Number(cpMaxUses))) : undefined;
+    const note = cpNote.trim().slice(0, 240);
+
+    const shouldPublishBanner = cpVisibility === 'public' && cpPublishBanner && cpActive;
+    const defaults = buildDefaultBannerCopy({ code, type: cpType, value, minSubtotalCents, expiresAt: expiresAt || undefined });
 
     setBusy(true);
     try {
       const existing = coupons.find((c) => c.code === code);
-      await setDoc(
-        doc(db, 'coupons', code),
-        stripUndefined({
-          code,
-          type: cpType,
-          value,
-          minSubtotalCents,
-          maxUses,
-          usedCount: existing?.usedCount ?? 0,
-          noStacking: cpNoStack,
-          active: cpActive,
+      const couponPayload = stripUndefined({
+        code,
+        type: cpType,
+        value,
+        minSubtotalCents,
+        maxUses,
+        usedCount: existing?.usedCount ?? 0,
+        noStacking: cpNoStack,
+        active: cpActive,
+        visibility: cpVisibility,
+        allowedEmail: allowedEmail || undefined,
+        startsAt: startsAt || undefined,
+        expiresAt: expiresAt || undefined,
+        note: note || undefined,
+        updatedAt: serverTimestamp(),
+      });
+
+      const wasOnBanner = cms.announcementCode === code;
+      const shouldClearBanner = wasOnBanner && !shouldPublishBanner;
+
+      if (shouldPublishBanner) {
+        const nextCms: CmsHomepageData = {
+          ...cms,
+          announcementEnabled: true,
+          announcementCode: code,
+          announcementEn: (cpBannerEn.trim() || defaults.en).slice(0, 200),
+          announcementFa: (cpBannerFa.trim() || defaults.fa).slice(0, 200),
+        };
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'coupons', code), couponPayload);
+        batch.set(doc(db, 'cmsConfig', 'homepage'), {
+          data: nextCms,
           updatedAt: serverTimestamp(),
-        }),
-      );
-      await onAudit('coupon.save', 'coupon', code, `Saved coupon ${code} (${cpType}: ${value}, noStacking=${cpNoStack})`);
-      setCpCode('');
-      setCpMaxUses('');
+        });
+        await batch.commit();
+        setCmsDraft(nextCms);
+        await onRefreshStoreCatalog();
+        await onAudit(
+          'coupon.save',
+          'coupon',
+          code,
+          `Saved public coupon ${code} (${cpType}: ${value}) and published to top announcement bar`,
+        );
+      } else if (shouldClearBanner) {
+        const nextCms: CmsHomepageData = {
+          ...cms,
+          announcementEnabled: false,
+          announcementCode: '',
+        };
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'coupons', code), couponPayload);
+        batch.set(doc(db, 'cmsConfig', 'homepage'), {
+          data: nextCms,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        setCmsDraft(nextCms);
+        await onRefreshStoreCatalog();
+        await onAudit(
+          'coupon.save',
+          'coupon',
+          code,
+          `Saved ${cpVisibility} coupon ${code} and removed it from top announcement bar`,
+        );
+      } else {
+        await setDoc(doc(db, 'coupons', code), couponPayload);
+        await onAudit(
+          'coupon.save',
+          'coupon',
+          code,
+          `Saved ${cpVisibility} coupon ${code} (${cpType}: ${value}, noStacking=${cpNoStack})`,
+        );
+      }
+
+      resetCouponForm();
       await onRefresh();
-      onNotify(t('Coupon saved.', 'کد تخفیف ذخیره شد.'), 'ok');
+      onNotify(
+        shouldPublishBanner
+          ? t('Coupon saved and published to the top banner.', 'کد تخفیف ذخیره شد و در نوار بالای سایت نمایش داده می‌شود.')
+          : t('Coupon saved.', 'کد تخفیف ذخیره شد.'),
+        'ok',
+      );
+    } catch (err) {
+      onNotify(formatFriendlyFirestoreError(err), 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublishCouponToBanner = async (c: Coupon) => {
+    if (!canManageMarketing) return;
+    if (c.allowedEmail) {
+      onNotify(t('Remove the email restriction before publishing a coupon publicly.', 'قبل از نمایش عمومی، محدودیت ایمیل خصوصی را بردارید.'), 'danger');
+      return;
+    }
+    const defaults = buildDefaultBannerCopy({
+      code: c.code,
+      type: c.type,
+      value: c.value,
+      minSubtotalCents: c.minSubtotalCents,
+      expiresAt: c.expiresAt,
+    });
+    const nextCms: CmsHomepageData = {
+      ...cms,
+      announcementEnabled: true,
+      announcementCode: c.code,
+      announcementEn: defaults.en,
+      announcementFa: defaults.fa,
+    };
+    setBusy(true);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'coupons', c.code), {
+        visibility: 'public',
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'cmsConfig', 'homepage'), {
+        data: nextCms,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setCmsDraft(nextCms);
+      await onRefreshStoreCatalog();
+      await onRefresh();
+      await onAudit('coupon.publish_banner', 'coupon', c.code, `Published coupon ${c.code} to storefront announcement bar`);
+      onNotify(t(`${c.code} is now live in the top banner.`, `کد ${c.code} در نوار بالای سایت منتشر شد.`), 'ok');
     } catch (err) {
       onNotify(formatFriendlyFirestoreError(err), 'danger');
     } finally {
@@ -302,11 +559,46 @@ export function AdminGrowthCms({
     }
   };
 
+  const handleDeleteCoupon = async (code: string) => {
+    if (!canManageMarketing) return;
+    setBusy(true);
+    try {
+      if (cms.announcementCode === code) {
+        const nextCms: CmsHomepageData = {
+          ...cms,
+          announcementEnabled: false,
+          announcementCode: '',
+        };
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'coupons', code));
+        batch.set(doc(db, 'cmsConfig', 'homepage'), {
+          data: nextCms,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        setCmsDraft(nextCms);
+        await onRefreshStoreCatalog();
+      } else {
+        await deleteDoc(doc(db, 'coupons', code));
+      }
+      if (cpEditingCode === code) resetCouponForm();
+      setConfirmDeleteCoupon(null);
+      await onAudit('coupon.delete', 'coupon', code, `Deleted coupon ${code}`);
+      await onRefresh();
+      onNotify(t(`Deleted coupon ${code}.`, `کد تخفیف ${code} حذف شد.`), 'ok');
+    } catch (err) {
+      onNotify(formatFriendlyFirestoreError(err), 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageMarketing) return;
-    const id = sanitizeId((campId || campTitleEn).toLowerCase().trim());
-    if (id.length < 2 || campTitleEn.trim().length < 2 || campTitleFa.trim().length < 1) {
+    const slug = sanitizeId((campId || campTitleEn).toLowerCase().trim());
+    const id = slug.length >= 2 ? slug : `camp-${Date.now().toString(36)}`;
+    if (campTitleEn.trim().length < 2 || campTitleFa.trim().length < 1) {
       onNotify(t('Provide campaign titles in English and Persian.', 'عنوان انگلیسی و فارسی کمپین الزامی است.'), 'danger');
       return;
     }
@@ -424,7 +716,9 @@ export function AdminGrowthCms({
     if (!selectedTicket || !canManageSupport || !replyBody.trim()) return;
     setBusy(true);
     try {
-      await addDoc(collection(db, 'supportTickets', selectedTicket.id, 'messages'), {
+      const batch = writeBatch(db);
+      const msgRef = doc(collection(db, 'supportTickets', selectedTicket.id, 'messages'));
+      batch.set(msgRef, {
         senderUid: actorUid,
         senderName: actorName.slice(0, 120) || 'Support',
         senderRole: 'staff',
@@ -433,11 +727,12 @@ export function AdminGrowthCms({
         createdAt: serverTimestamp(),
       });
       if (!replyInternal && selectedTicket.status === 'open') {
-        await updateDoc(doc(db, 'supportTickets', selectedTicket.id), {
+        batch.update(doc(db, 'supportTickets', selectedTicket.id), {
           status: 'waiting_customer',
           updatedAt: serverTimestamp(),
         });
       }
+      await batch.commit();
       await onAudit(
         replyInternal ? 'ticket.note' : 'ticket.reply',
         'supportTicket',
@@ -509,25 +804,37 @@ export function AdminGrowthCms({
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSuperAdmin) return;
-    const uid = sanitizeId(staffUid.trim());
+    const uid = staffUid.trim();
     const email = staffEmail.trim().toLowerCase();
-    if (uid.length < 4 || !email.includes('@')) {
+    if (!/^[a-zA-Z0-9_-]{4,128}$/.test(uid) || !email.includes('@')) {
       onNotify(t('Enter a valid Firebase UID and email address.', 'شناسه UID و ایمیل معتبر وارد کنید.'), 'danger');
       return;
     }
     setBusy(true);
     try {
-      await setDoc(
-        doc(db, 'admins', uid),
-        stripUndefined({
-          uid,
-          email,
-          displayName: staffName.trim().slice(0, 120) || undefined,
-          role: staffRole,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }),
-      );
+      const existingMember = admins.find((a) => a.uid === uid);
+      if (existingMember) {
+        await updateDoc(
+          doc(db, 'admins', uid),
+          stripUndefined({
+            role: staffRole,
+            displayName: staffName.trim().slice(0, 120) || undefined,
+            updatedAt: serverTimestamp(),
+          }),
+        );
+      } else {
+        await setDoc(
+          doc(db, 'admins', uid),
+          stripUndefined({
+            uid,
+            email,
+            displayName: staffName.trim().slice(0, 120) || undefined,
+            role: staffRole,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+        );
+      }
       await onAudit('staff.assign', 'admin', uid, `Assigned ${email} role ${staffRole}`);
       setStaffUid('');
       setStaffEmail('');
@@ -585,45 +892,186 @@ export function AdminGrowthCms({
 
         {/* Coupons */}
         <section className="space-y-4">
-          <h2 className="text-sm font-medium">{t('Coupon Codes', 'کدهای تخفیف')}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-medium">{t('Coupon Codes', 'کدهای تخفیف')}</h2>
+              <p className="text-[11px] text-[#787C82] mt-0.5">
+                {t(
+                  'Create private personal codes (optional email lock & usage cap) or public occasion codes published to the top banner.',
+                  'کدهای خصوصی برای ارسال شخصی (با قفل ایمیل و سقف مصرف اختیاری) یا کدهای عمومی مناسبتی برای نمایش در نوار بالای سایت بسازید.',
+                )}
+              </p>
+            </div>
+            {cms.announcementEnabled && cms.announcementCode && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 bg-[#141517] text-white font-mono-num">
+                <Megaphone className="w-3 h-3" />
+                {t('Live banner:', 'روی نوار بالا:')} {cms.announcementCode}
+              </span>
+            )}
+          </div>
           {canManageMarketing && (
-            <form onSubmit={(e) => void handleSaveCoupon(e)} className="bg-white border border-[#E2E3E0] p-4 grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs items-end">
-              <label className="space-y-1">
-                <span className="text-[#585B60]">{t('Code', 'کد')}</span>
-                <input required value={cpCode} onChange={(e) => setCpCode(e.target.value.toUpperCase())} placeholder="AUTUMN15" className="w-full px-3 py-2 border border-[#E2E3E0] uppercase font-mono-num" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#585B60]">{t('Type', 'نوع')}</span>
-                <select value={cpType} onChange={(e) => setCpType(e.target.value as Coupon['type'])} className="w-full px-3 py-2 border border-[#E2E3E0] bg-white">
-                  <option value="percent">{t('Percent (%)', 'درصدی (٪)')}</option>
-                  <option value="fixed">{t('Fixed (USD)', 'مبلغ ثابت ($)')}</option>
-                  <option value="free_shipping">{t('Free shipping', 'ارسال رایگان')}</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#585B60]">{cpType === 'fixed' ? t('Amount ($)', 'مبلغ ($)') : t('Value', 'مقدار')}</span>
-                <input type="number" min="0" step={cpType === 'fixed' ? '0.01' : '1'} disabled={cpType === 'free_shipping'} value={cpValue} onChange={(e) => setCpValue(e.target.value)} className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num disabled:bg-[#F7F7F5]" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#585B60]">{t('Min Order ($)', 'حداقل سفارش ($)')}</span>
-                <input type="number" min="0" value={cpMinUsd} onChange={(e) => setCpMinUsd(e.target.value)} className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#585B60]">{t('Max uses', 'سقف استفاده')}</span>
-                <input type="number" min="0" value={cpMaxUses} onChange={(e) => setCpMaxUses(e.target.value)} placeholder="∞" className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num" />
-              </label>
-              <button type="submit" disabled={busy} className="px-4 py-2 bg-[#141517] text-white font-medium hover:bg-[#C8102E] disabled:opacity-50 whitespace-nowrap">
-                {t('Save coupon', 'ذخیره کد')}
-              </button>
-              <div className="sm:col-span-6 flex items-center gap-5 text-[#585B60]">
-                <label className="inline-flex items-center gap-2">
-                  <input type="checkbox" checked={cpNoStack} onChange={(e) => setCpNoStack(e.target.checked)} />
-                  {t('Prevent stacking with automatic 5% volume discount', 'جلوگیری از تجمیع با تخفیف خودکار ۵٪')}
+            <form onSubmit={(e) => void handleSaveCoupon(e)} className="bg-white border border-[#E2E3E0] p-4 space-y-4 text-xs">
+              {cpEditingCode && (
+                <div className="flex items-center justify-between bg-[#F7F7F5] border border-[#E2E3E0] px-3 py-2">
+                  <span>
+                    {t('Editing coupon', 'در حال ویرایش کد')}: <strong className="font-mono-num">{cpEditingCode}</strong>
+                  </span>
+                  <button type="button" onClick={resetCouponForm} className="underline underline-offset-2 text-[#585B60] hover:text-[#141517]">
+                    {t('Cancel edit', 'لغو ویرایش')}
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-[#585B60]">{t('Code', 'کد')}</span>
+                  <div className="flex gap-1.5">
+                    <input
+                      required
+                      disabled={Boolean(cpEditingCode)}
+                      value={cpCode}
+                      onChange={(e) => setCpCode(e.target.value.toUpperCase())}
+                      placeholder="YALDA20"
+                      className="w-full px-3 py-2 border border-[#E2E3E0] uppercase font-mono-num disabled:bg-[#F7F7F5]"
+                    />
+                    {!cpEditingCode && (
+                      <button
+                        type="button"
+                        onClick={generateRandomCouponCode}
+                        title={t('Generate random code', 'تولید کد تصادفی')}
+                        className="px-2.5 py-2 border border-[#E2E3E0] hover:border-[#141517] text-[#141517] inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                        <span className="hidden md:inline">{t('Random', 'تصادفی')}</span>
+                      </button>
+                    )}
+                  </div>
                 </label>
-                <label className="inline-flex items-center gap-2">
-                  <input type="checkbox" checked={cpActive} onChange={(e) => setCpActive(e.target.checked)} />
-                  {t('Active', 'فعال')}
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{t('Type', 'نوع')}</span>
+                  <select value={cpType} onChange={(e) => setCpType(e.target.value as Coupon['type'])} className="w-full px-3 py-2 border border-[#E2E3E0] bg-white">
+                    <option value="percent">{t('Percent (%)', 'درصدی (٪)')}</option>
+                    <option value="fixed">{t('Fixed (USD)', 'مبلغ ثابت ($)')}</option>
+                    <option value="free_shipping">{t('Free shipping', 'ارسال رایگان')}</option>
+                  </select>
                 </label>
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{cpType === 'fixed' ? t('Amount ($)', 'مبلغ ($)') : t('Value (1–80)', 'مقدار (۱ تا ۸۰)')}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max={cpType === 'percent' ? '80' : undefined}
+                    step={cpType === 'fixed' ? '0.01' : '1'}
+                    disabled={cpType === 'free_shipping'}
+                    value={cpValue}
+                    onChange={(e) => setCpValue(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num disabled:bg-[#F7F7F5]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{t('Min Order ($)', 'حداقل سفارش ($)')}</span>
+                  <input type="number" min="0" value={cpMinUsd} onChange={(e) => setCpMinUsd(e.target.value)} className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{t('Max uses', 'سقف استفاده')}</span>
+                  <input type="number" min="0" value={cpMaxUses} onChange={(e) => setCpMaxUses(e.target.value)} placeholder="∞" className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num" />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{t('Audience', 'نوع انتشار')}</span>
+                  <select
+                    value={cpVisibility}
+                    onChange={(e) => {
+                      const next = e.target.value as 'private' | 'public';
+                      setCpVisibility(next);
+                      if (next === 'private') setCpPublishBanner(false);
+                      if (next === 'public') setCpAllowedEmail('');
+                    }}
+                    className="w-full px-3 py-2 border border-[#E2E3E0] bg-white"
+                  >
+                    <option value="private">{t('Private (personal)', 'خصوصی (شخصی)')}</option>
+                    <option value="public">{t('Public (occasion)', 'عمومی (مناسبتی)')}</option>
+                  </select>
+                </label>
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-[#585B60]">{t('Lock to email (optional)', 'محدود به ایمیل خاص (اختیاری)')}</span>
+                  <input
+                    type="email"
+                    value={cpAllowedEmail}
+                    disabled={cpVisibility === 'public'}
+                    onChange={(e) => setCpAllowedEmail(e.target.value)}
+                    placeholder="customer@example.com"
+                    className="w-full px-3 py-2 border border-[#E2E3E0] disabled:bg-[#F7F7F5]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{t('Start date', 'تاریخ شروع')}</span>
+                  <input type="date" value={cpStartsAt} onChange={(e) => setCpStartsAt(e.target.value)} className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{t('Expiry date', 'تاریخ انقضا')}</span>
+                  <input type="date" value={cpExpiresAt} onChange={(e) => setCpExpiresAt(e.target.value)} className="w-full px-3 py-2 border border-[#E2E3E0] font-mono-num" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#585B60]">{t('Internal note', 'یادداشت داخلی')}</span>
+                  <input value={cpNote} onChange={(e) => setCpNote(e.target.value)} placeholder={t('VIP / Yalda', 'مثلاً هدیه رضا')} className="w-full px-3 py-2 border border-[#E2E3E0]" />
+                </label>
+              </div>
+
+              {cpVisibility === 'public' && (
+                <div className="bg-[#F7F7F5] border border-[#E2E3E0] p-3 space-y-2">
+                  <label className="inline-flex items-center gap-2 font-medium text-[#141517]">
+                    <input
+                      type="checkbox"
+                      checked={cpPublishBanner}
+                      onChange={(e) => setCpPublishBanner(e.target.checked)}
+                    />
+                    <Megaphone className="w-3.5 h-3.5 text-[#C8102E]" />
+                    {t('Publish immediately in top announcement bar', 'نمایش همزمان در نوار بالای سایت برای همه بازدیدکنندگان')}
+                  </label>
+                  {cpPublishBanner && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <input
+                        dir="rtl"
+                        value={cpBannerFa}
+                        onChange={(e) => setCpBannerFa(e.target.value)}
+                        placeholder={t('Custom Persian banner text (optional — auto-filled if blank)', 'متن فارسی نوار بالا (اختیاری — در صورت خالی بودن خودکار ساخته می‌شود)')}
+                        className="w-full px-3 py-2 border border-[#E2E3E0] bg-white"
+                      />
+                      <input
+                        value={cpBannerEn}
+                        onChange={(e) => setCpBannerEn(e.target.value)}
+                        placeholder={t('Custom English banner text (optional)', 'متن انگلیسی نوار بالا (اختیاری)')}
+                        className="w-full px-3 py-2 border border-[#E2E3E0] bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-5 text-[#585B60]">
+                  <label className="inline-flex items-center gap-2">
+                    <input type="checkbox" checked={cpNoStack} onChange={(e) => setCpNoStack(e.target.checked)} />
+                    {t('Prevent stacking with automatic 5% volume discount', 'جلوگیری از تجمیع با تخفیف خودکار ۵٪')}
+                  </label>
+                  <label className="inline-flex items-center gap-2">
+                    <input type="checkbox" checked={cpActive} onChange={(e) => setCpActive(e.target.checked)} />
+                    {t('Active', 'فعال')}
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  {cpEditingCode && (
+                    <button type="button" onClick={resetCouponForm} className="px-4 py-2 border border-[#E2E3E0] text-[#585B60] hover:text-[#141517]">
+                      {t('Reset', 'بازنشانی')}
+                    </button>
+                  )}
+                  <button type="submit" disabled={busy} className="px-5 py-2 bg-[#141517] text-white font-medium hover:bg-[#C8102E] disabled:opacity-50 whitespace-nowrap">
+                    {cpEditingCode ? t('Update coupon', 'بروزرسانی کد') : t('Save coupon', 'ذخیره کد')}
+                  </button>
+                </div>
               </div>
             </form>
           )}
@@ -633,33 +1081,140 @@ export function AdminGrowthCms({
                 <tr>
                   <th className="py-3 px-4 font-medium text-start">{t('Code', 'کد')}</th>
                   <th className="py-3 px-4 font-medium text-start">{t('Benefit', 'مقدار')}</th>
-                  <th className="py-3 px-4 font-medium text-end">{t('Min Subtotal', 'حداقل')}</th>
-                  <th className="py-3 px-4 font-medium text-start">{t('Stacking', 'تجمیع')}</th>
+                  <th className="py-3 px-4 font-medium text-start">{t('Audience', 'انتشار و یادداشت')}</th>
+                  <th className="py-3 px-4 font-medium text-end">{t('Usage', 'مصرف')}</th>
+                  <th className="py-3 px-4 font-medium text-start">{t('Schedule', 'بازه زمانی')}</th>
                   <th className="py-3 px-4 font-medium text-start">{t('State', 'وضعیت')}</th>
-                  <th className="py-3 px-4 font-medium text-end">{t('Action', 'عملیات')}</th>
+                  <th className="py-3 px-4 font-medium text-end">{t('Actions', 'عملیات')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E3E0]">
-                {coupons.map((c) => (
-                  <tr key={c.code}>
-                    <td className="py-3 px-4 font-mono-num font-medium">{c.code}</td>
-                    <td className="py-3 px-4 font-mono-num">
-                      {c.type === 'percent' ? `${c.value}%` : c.type === 'fixed' ? money(c.value) : t('Free standard shipping', 'ارسال رایگان')}
-                    </td>
-                    <td className="py-3 px-4 text-end font-mono-num">{money(c.minSubtotalCents)}</td>
-                    <td className="py-3 px-4 text-[#585B60]">{c.noStacking ? t('No stacking', 'غیرقابل تجمیع') : t('Stackable', 'قابل تجمیع')}</td>
-                    <td className={`py-3 px-4 ${c.active ? 'text-[#135D3B]' : 'text-[#787C82]'}`}>{c.active ? t('Active', 'فعال') : t('Paused', 'متوقف')}</td>
-                    <td className="py-3 px-4 text-end">
-                      {canManageMarketing && (
-                        <button type="button" disabled={busy} onClick={() => void handleToggleCoupon(c)} className="underline underline-offset-2 text-[#141517]">
-                          {c.active ? t('Pause', 'توقف') : t('Activate', 'فعال‌سازی')}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {coupons.map((c) => {
+                  const status = getCouponLiveStatus(c);
+                  const isOnBanner = cms.announcementEnabled && cms.announcementCode === c.code;
+                  return (
+                    <tr key={c.code} className={isOnBanner ? 'bg-[#FAF8F8]' : undefined}>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono-num font-medium">{c.code}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCouponCode(c.code)}
+                            title={t('Copy code', 'کپی کد')}
+                            className="text-[#787C82] hover:text-[#141517]"
+                          >
+                            <Copy className="w-3 h-3" />
+                          </button>
+                        </div>
+                        {c.minSubtotalCents > 0 && (
+                          <div className="text-[10px] text-[#787C82] font-mono-num mt-0.5">
+                            {t('Min:', 'حداقل:')} {money(c.minSubtotalCents)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono-num">
+                        <div>{c.type === 'percent' ? `${num(c.value)}%` : c.type === 'fixed' ? money(c.value) : t('Free shipping', 'ارسال رایگان')}</div>
+                        <div className="text-[10px] text-[#787C82]">
+                          {c.noStacking ? t('No stacking', 'غیرقابل تجمیع') : t('Stackable', 'قابل تجمیع')}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={c.visibility === 'public' ? 'text-[#141517] font-medium' : 'text-[#585B60]'}>
+                            {c.visibility === 'public' ? t('Public', 'عمومی') : t('Private', 'خصوصی')}
+                          </span>
+                          {isOnBanner && (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 bg-[#C8102E] text-white">
+                              <Megaphone className="w-2.5 h-2.5" />
+                              {t('Top bar', 'نوار بالا')}
+                            </span>
+                          )}
+                        </div>
+                        {c.allowedEmail && (
+                          <div className="text-[10px] text-[#585B60] mt-0.5 inline-flex items-center gap-1">
+                            <Lock className="w-2.5 h-2.5" />
+                            {c.allowedEmail}
+                          </div>
+                        )}
+                        {c.note && <div className="text-[10px] text-[#787C82] mt-0.5 truncate max-w-[180px]" title={c.note}>{c.note}</div>}
+                      </td>
+                      <td className="py-3 px-4 text-end font-mono-num whitespace-nowrap">
+                        {num(c.usedCount ?? 0)} / {c.maxUses && c.maxUses > 0 ? num(c.maxUses) : '∞'}
+                      </td>
+                      <td className="py-3 px-4 text-[11px] text-[#585B60] font-mono-num whitespace-nowrap">
+                        {c.startsAt || c.expiresAt ? (
+                          <>
+                            <div>{c.startsAt ? c.startsAt.slice(0, 10) : '—'}</div>
+                            <div className="text-[#787C82]">→ {c.expiresAt ? c.expiresAt.slice(0, 10) : '∞'}</div>
+                          </>
+                        ) : (
+                          t('Always', 'بدون محدودیت')
+                        )}
+                      </td>
+                      <td className={`py-3 px-4 whitespace-nowrap ${status.className}`}>{status.label}</td>
+                      <td className="py-3 px-4 text-end whitespace-nowrap">
+                        {canManageMarketing && (
+                          <div className="inline-flex items-center gap-2.5">
+                            {!c.allowedEmail && !isOnBanner && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handlePublishCouponToBanner(c)}
+                                title={t('Show in top banner', 'نمایش در نوار بالای سایت')}
+                                className="text-[#585B60] hover:text-[#C8102E]"
+                              >
+                                <Megaphone className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleEditCoupon(c)}
+                              title={t('Edit', 'ویرایش')}
+                              className="text-[#585B60] hover:text-[#141517]"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button type="button" disabled={busy} onClick={() => void handleToggleCoupon(c)} className="underline underline-offset-2 text-[#141517]">
+                              {c.active ? t('Pause', 'توقف') : t('Activate', 'فعال')}
+                            </button>
+                            {confirmDeleteCoupon === c.code ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleDeleteCoupon(c.code)}
+                                  className="text-[#B42318] font-medium underline underline-offset-2"
+                                >
+                                  {t('Confirm', 'تایید')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCoupon(null)}
+                                  className="text-[#787C82]"
+                                >
+                                  {t('No', 'لغو')}
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setConfirmDeleteCoupon(c.code)}
+                                title={t('Delete', 'حذف')}
+                                className="text-[#787C82] hover:text-[#B42318]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {coupons.length === 0 && (
-                  <tr><td colSpan={6} className="py-6 text-center text-[#787C82]">{t('No coupons in Firestore yet.', 'کد تخفیفی در پایگاه داده نیست.')}</td></tr>
+                  <tr><td colSpan={7} className="py-6 text-center text-[#787C82]">{t('No coupons in Firestore yet.', 'کد تخفیفی در پایگاه داده نیست.')}</td></tr>
                 )}
               </tbody>
             </table>
@@ -828,7 +1383,7 @@ export function AdminGrowthCms({
                 <p className="font-medium text-[#141517] truncate">{tk.subject}</p>
                 <p className="text-[#585B60] truncate">{tk.customerEmail}</p>
                 <p className="text-[11px] text-[#787C82]">
-                  {formatStatusLabel(tk.status, locale)} · {tk.priority} · {tk.category}
+                  {formatStatusLabel(tk.status, locale)} · {formatStatusLabel(tk.priority, locale)} · {formatTopicCategoryLabel(tk.category, locale)}
                 </p>
               </button>
             ))}
@@ -853,7 +1408,7 @@ export function AdminGrowthCms({
                         className="px-2 py-1.5 border border-[#E2E3E0] bg-white"
                       >
                         {(['open', 'in_progress', 'waiting_customer', 'resolved', 'closed'] as const).map((s) => (
-                          <option key={s} value={s}>{s}</option>
+                          <option key={s} value={s}>{formatStatusLabel(s, locale)}</option>
                         ))}
                       </select>
                       <select
@@ -862,7 +1417,7 @@ export function AdminGrowthCms({
                         className="px-2 py-1.5 border border-[#E2E3E0] bg-white"
                       >
                         {(['low', 'normal', 'high', 'urgent'] as const).map((p) => (
-                          <option key={p} value={p}>{p}</option>
+                          <option key={p} value={p}>{formatStatusLabel(p, locale)}</option>
                         ))}
                       </select>
                     </div>
@@ -889,7 +1444,7 @@ export function AdminGrowthCms({
                         <div className="flex items-center justify-between text-[11px] text-[#787C82] mb-1">
                           <span className="inline-flex items-center gap-1 font-medium text-[#141517]">
                             {m.isInternal && <Lock className="w-3 h-3 text-[#8F5B00]" />}
-                            {m.senderName} ({m.senderRole}){m.isInternal ? ` · ${t('Internal note', 'یادداشت داخلی')}` : ''}
+                            {m.senderName} ({formatStatusLabel(m.senderRole, locale)}){m.isInternal ? ` · ${t('Internal note', 'یادداشت داخلی')}` : ''}
                           </span>
                           <span>{formatDate(m.createdAt)}</span>
                         </div>
@@ -999,6 +1554,13 @@ export function AdminGrowthCms({
             </label>
             <input disabled={!canManageMarketing} value={cmsDraft.announcementEn} onChange={(e) => setCmsDraft({ ...cmsDraft, announcementEn: e.target.value })} placeholder="Announcement EN" className="w-full px-3 py-2 border border-[#E2E3E0]" />
             <input disabled={!canManageMarketing} dir="rtl" value={cmsDraft.announcementFa} onChange={(e) => setCmsDraft({ ...cmsDraft, announcementFa: e.target.value })} placeholder="اعلان فارسی" className="w-full px-3 py-2 border border-[#E2E3E0]" />
+            <input
+              disabled={!canManageMarketing}
+              value={cmsDraft.announcementCode ?? ''}
+              onChange={(e) => setCmsDraft({ ...cmsDraft, announcementCode: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '') })}
+              placeholder={t('Linked promo code for click-to-copy (optional)', 'کد تخفیف مرتبط برای کپی سریع روی نوار بالا (اختیاری)')}
+              className="w-full px-3 py-2 border border-[#E2E3E0] uppercase font-mono-num"
+            />
             <input disabled={!canManageMarketing} value={cmsDraft.heroTitleEn} onChange={(e) => setCmsDraft({ ...cmsDraft, heroTitleEn: e.target.value })} placeholder="Hero title EN" className="w-full px-3 py-2 border border-[#E2E3E0]" />
             <input disabled={!canManageMarketing} dir="rtl" value={cmsDraft.heroTitleFa} onChange={(e) => setCmsDraft({ ...cmsDraft, heroTitleFa: e.target.value })} placeholder="عنوان اصلی فارسی" className="w-full px-3 py-2 border border-[#E2E3E0]" />
             <textarea rows={2} disabled={!canManageMarketing} value={cmsDraft.heroSubtitleEn} onChange={(e) => setCmsDraft({ ...cmsDraft, heroSubtitleEn: e.target.value })} placeholder="Hero subtitle EN" className="w-full px-3 py-2 border border-[#E2E3E0]" />
@@ -1040,7 +1602,9 @@ export function AdminGrowthCms({
               <input dir="rtl" placeholder="پاسخ فارسی" value={newFaqAFa} onChange={(e) => setNewFaqAFa(e.target.value)} className="px-3 py-2 border border-[#E2E3E0]" />
               <div className="sm:col-span-2 flex items-center gap-2">
                 <select value={newFaqCat} onChange={(e) => setNewFaqCat(e.target.value)} className="px-3 py-2 border border-[#E2E3E0] bg-white">
-                  {['shipping', 'billing', 'returns', 'vendor', 'product', 'other'].map((c) => <option key={c} value={c}>{c}</option>)}
+                  {['shipping', 'billing', 'returns', 'vendor', 'product', 'other'].map((c) => (
+                    <option key={c} value={c}>{formatTopicCategoryLabel(c, locale)}</option>
+                  ))}
                 </select>
                 <button type="button" onClick={handleAddFaq} className="inline-flex items-center gap-1 px-3 py-2 border border-[#141517] text-[#141517]">
                   <Plus className="w-3.5 h-3.5" />
@@ -1213,7 +1777,10 @@ export function AdminGrowthCms({
           <p className="text-xs text-[#585B60] max-w-xl">
             {firestoreInitialized
               ? t('Baseline products, SKU inventory records, warehouses, vendors, coupons, and CMS config are already stored in Firestore.', 'محصولات پایه، موجودی SKUها، انبارها، فروشندگان، کدهای تخفیف و تنظیمات صفحه اصلی در پایگاه داده ثبت شده‌اند.')
-              : t('Writes the 8 baseline products, 32 SKU inventory records, 3 warehouses, 2 verified studios, 3 coupons, and default CMS layout once (guarded by sentinel doc).', '۸ محصول پایه، ۳۲ رکورد موجودی SKU، ۳ انبار، ۲ استودیوی تأییدشده، ۳ کد تخفیف و چیدمان پیش‌فرض را یک‌بار در پایگاه داده ثبت می‌کند.')}
+              : t(
+                  `Writes the ${catalogProductCount} baseline products, ${catalogSkuCount} SKU inventory records, 3 warehouses, 2 verified studios, 3 coupons, and default CMS layout once (guarded by sentinel doc).`,
+                  `${num(catalogProductCount)} محصول پایه، ${num(catalogSkuCount)} رکورد موجودی SKU، ۳ انبار، ۲ استودیوی تأییدشده، ۳ کد تخفیف و چیدمان پیش‌فرض را یک‌بار در پایگاه داده ثبت می‌کند.`,
+                )}
           </p>
         </div>
         {isAdmin && (

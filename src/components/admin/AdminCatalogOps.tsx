@@ -16,11 +16,13 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, formatFriendlyFirestoreError } from '../../firebase/config';
 import { useI18n } from '../../i18n';
 import { CATEGORIES } from '../../shared/catalog';
-import { sanitizeId } from '../../shared/commerce';
+import { formatStatusLabel, sanitizeId } from '../../shared/commerce';
+import { useEscapeKey } from '../MotionPrimitives';
 import type {
   CategoryId,
   InventoryRecord,
@@ -224,8 +226,11 @@ export function AdminCatalogOps({
   const [whName, setWhName] = useState('');
   const [whCode, setWhCode] = useState('');
   const [whCity, setWhCity] = useState('');
-  const [whCountry, setWhCountry] = useState('US');
+  const [whCountry, setWhCountry] = useState('IR');
   const [whActive, setWhActive] = useState(true);
+
+  useEscapeKey(Boolean(draft), () => setDraft(null));
+  useEscapeKey(Boolean(adjustTarget), () => setAdjustTarget(null));
 
   const inventoryBySku = useMemo(() => {
     const map: Record<string, InventoryRecord> = {};
@@ -318,6 +323,21 @@ export function AdminCatalogOps({
       warehouseId: sanitizeId(v.warehouseId || warehouses[0]?.id || 'wh-tehran'),
       ...(v.imageUrl?.trim() ? { imageUrl: v.imageUrl.trim().slice(0, 500) } : {}),
     }));
+
+    const seenSkus = new Set<string>();
+    for (const v of cleanVariants) {
+      if (seenSkus.has(v.sku)) {
+        onNotify(
+          t(
+            `Duplicate SKU detected: ${v.sku}. Each variant must have a unique SKU.`,
+            `کد SKU تکراری است: ${v.sku}. هر تنوع باید کد یکتا داشته باشد.`,
+          ),
+          'danger',
+        );
+        return;
+      }
+      seenSkus.add(v.sku);
+    }
 
     const cleanSpecs = draft.specs
       .filter((s) => s.labelEn.trim() && s.valueEn.trim())
@@ -475,12 +495,14 @@ export function AdminCatalogOps({
 
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'inventory', adjustTarget.sku), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'inventory', adjustTarget.sku), {
         availableStock: nextAvailable,
         lowStockThreshold: threshold,
         updatedAt: serverTimestamp(),
       });
-      await addDoc(collection(db, 'stockMovements'), {
+      const movRef = doc(collection(db, 'stockMovements'));
+      batch.set(movRef, {
         sku: adjustTarget.sku,
         warehouseId: adjustTarget.warehouseId,
         type: 'adjustment',
@@ -489,6 +511,7 @@ export function AdminCatalogOps({
         actorUid,
         createdAt: serverTimestamp(),
       });
+      await batch.commit();
       await onAudit(
         'inventory.adjust',
         'inventory',
@@ -516,11 +539,13 @@ export function AdminCatalogOps({
     setBusy(true);
     try {
       const fromWh = rec.warehouseId;
-      await updateDoc(doc(db, 'inventory', rec.sku), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'inventory', rec.sku), {
         warehouseId: transferToWh,
         updatedAt: serverTimestamp(),
       });
-      await addDoc(collection(db, 'stockMovements'), {
+      const movRef = doc(collection(db, 'stockMovements'));
+      batch.set(movRef, {
         sku: rec.sku,
         warehouseId: fromWh,
         toWarehouseId: transferToWh,
@@ -530,6 +555,7 @@ export function AdminCatalogOps({
         actorUid,
         createdAt: serverTimestamp(),
       });
+      await batch.commit();
       await onAudit(
         'inventory.transfer',
         'inventory',
@@ -581,15 +607,18 @@ export function AdminCatalogOps({
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      const created = await addDoc(collection(db, 'purchaseOrders'), payload);
+      const batch = writeBatch(db);
+      const poRef = doc(collection(db, 'purchaseOrders'));
+      batch.set(poRef, payload);
       const rec = inventoryBySku[poSku];
       if (rec) {
-        await updateDoc(doc(db, 'inventory', poSku), {
+        batch.update(doc(db, 'inventory', poSku), {
           incomingStock: rec.incomingStock + qty,
           updatedAt: serverTimestamp(),
         });
       }
-      await onAudit('po.create', 'purchaseOrder', created.id, `Created ${poNumber} for ${qty} × ${poSku}`);
+      await batch.commit();
+      await onAudit('po.create', 'purchaseOrder', poRef.id, `Created ${poNumber} for ${qty} × ${poSku}`);
       setPoSupplier('');
       setPoSku('');
       setPoQty('10');
@@ -607,19 +636,21 @@ export function AdminCatalogOps({
     if (!canManageInventory || po.status === 'received' || po.status === 'cancelled') return;
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'purchaseOrders', po.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'purchaseOrders', po.id), {
         status: 'received',
         updatedAt: serverTimestamp(),
       });
       const rec = inventoryBySku[po.sku];
       if (rec) {
-        await updateDoc(doc(db, 'inventory', po.sku), {
+        batch.update(doc(db, 'inventory', po.sku), {
           availableStock: rec.availableStock + po.quantity,
           incomingStock: Math.max(0, rec.incomingStock - po.quantity),
           updatedAt: serverTimestamp(),
         });
       }
-      await addDoc(collection(db, 'stockMovements'), {
+      const movRef = doc(collection(db, 'stockMovements'));
+      batch.set(movRef, {
         sku: po.sku,
         warehouseId: po.warehouseId,
         type: 'receive',
@@ -628,6 +659,7 @@ export function AdminCatalogOps({
         actorUid,
         createdAt: serverTimestamp(),
       });
+      await batch.commit();
       await onAudit('po.receive', 'purchaseOrder', po.id, `Received ${po.poNumber} (+${po.quantity} ${po.sku})`);
       await onRefresh();
       onNotify(t('Purchase order received into stock.', 'موجودی سفارش خرید دریافت شد.'), 'ok');
@@ -642,17 +674,19 @@ export function AdminCatalogOps({
     if (!canManageInventory || po.status === 'received' || po.status === 'cancelled') return;
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'purchaseOrders', po.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'purchaseOrders', po.id), {
         status: 'cancelled',
         updatedAt: serverTimestamp(),
       });
       const rec = inventoryBySku[po.sku];
       if (rec && po.status === 'ordered') {
-        await updateDoc(doc(db, 'inventory', po.sku), {
+        batch.update(doc(db, 'inventory', po.sku), {
           incomingStock: Math.max(0, rec.incomingStock - po.quantity),
           updatedAt: serverTimestamp(),
         });
       }
+      await batch.commit();
       await onAudit('po.cancel', 'purchaseOrder', po.id, `Cancelled ${po.poNumber}`);
       await onRefresh();
       onNotify(t('Purchase order cancelled.', 'سفارش خرید لغو شد.'), 'ok');
@@ -796,7 +830,12 @@ export function AdminCatalogOps({
                         {p.id} · {p.brand}{p.isBaseline ? ` · ${t('baseline', 'پایه')}` : ''}
                       </p>
                     </td>
-                    <td className="py-3 px-4 text-[#585B60] capitalize">{p.category}</td>
+                    <td className="py-3 px-4 text-[#585B60]">
+                      {(() => {
+                        const cat = CATEGORIES.find((c) => c.id === p.category);
+                        return cat ? (locale === 'fa' ? cat.labelFa : cat.labelEn) : p.category;
+                      })()}
+                    </td>
                     <td className="py-3 px-4 font-mono-num text-[#585B60]">{num(p.variants.length)}</td>
                     <td className="py-3 px-4 text-end font-mono-num text-[#141517]">{money(p.basePriceCents)}</td>
                     <td className={`py-3 px-4 text-end font-mono-num ${totalStock <= 5 ? 'text-[#8F5B00]' : 'text-[#141517]'}`}>
@@ -899,7 +938,14 @@ export function AdminCatalogOps({
                     required
                     disabled={!draft.isNew}
                     value={draft.id}
-                    onChange={(e) => setDraft({ ...draft, id: e.target.value, slug: draft.slug || e.target.value })}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setDraft({
+                        ...draft,
+                        id: nextId,
+                        slug: !draft.slug || draft.slug === draft.id ? nextId : draft.slug,
+                      });
+                    }}
                     placeholder="ars-j03-third-jersey"
                     className="w-full px-3 py-2 border border-[#E2E3E0] disabled:bg-[#F7F7F5]"
                   />
@@ -1012,7 +1058,22 @@ export function AdminCatalogOps({
                     onChange={(e) => setDraft({ ...draft, plateKey: e.target.value })}
                     className="w-full px-3 py-2 border border-[#E2E3E0] bg-white"
                   >
-                    {['jersey', 'away_kit', 'sneaker', 'boot', 'jacket', 'hoodie', 'trouser', 'care_kit'].map((k) => (
+                    {[
+                      'jersey',
+                      'away_kit',
+                      'third_jersey',
+                      'sneaker',
+                      'court_shoe',
+                      'boot',
+                      'turf_trainer',
+                      'jacket',
+                      'parka',
+                      'hoodie',
+                      'halfzip',
+                      'trouser',
+                      'duffle',
+                      'care_kit',
+                    ].map((k) => (
                       <option key={k} value={k}>{k}</option>
                     ))}
                   </select>
@@ -1494,8 +1555,8 @@ export function AdminCatalogOps({
                       <td className="py-3 px-4 font-mono-num">{po.sku} · {warehouseMap[po.warehouseId]?.code ?? po.warehouseId}</td>
                       <td className="py-3 px-4 text-end font-mono-num">{num(po.quantity)}</td>
                       <td className="py-3 px-4 text-end font-mono-num">{money(po.quantity * po.unitCostCents)}</td>
-                      <td className={`py-3 px-4 capitalize ${po.status === 'received' ? 'text-[#135D3B]' : po.status === 'cancelled' ? 'text-[#787C82]' : 'text-[#8F5B00]'}`}>
-                        {po.status}
+                      <td className={`py-3 px-4 ${po.status === 'received' ? 'text-[#135D3B]' : po.status === 'cancelled' ? 'text-[#787C82]' : 'text-[#8F5B00]'}`}>
+                        {formatStatusLabel(po.status, locale)}
                       </td>
                       <td className="py-3 px-4 text-end whitespace-nowrap">
                         {canManageInventory && (po.status === 'ordered' || po.status === 'draft') ? (
@@ -1541,7 +1602,7 @@ export function AdminCatalogOps({
                   <tr key={m.id}>
                     <td className="py-3 px-4 text-[#787C82] whitespace-nowrap">{formatDate(m.createdAt)}</td>
                     <td className="py-3 px-4 font-mono-num">{m.sku}</td>
-                    <td className="py-3 px-4 capitalize text-[#585B60]">{m.type}</td>
+                    <td className="py-3 px-4 text-[#585B60]">{formatStatusLabel(m.type, locale)}</td>
                     <td className={`py-3 px-4 text-end font-mono-num ${m.delta > 0 ? 'text-[#135D3B]' : m.delta < 0 ? 'text-[#B42318]' : 'text-[#585B60]'}`}>
                       {m.delta > 0 ? `+${num(m.delta)}` : num(m.delta)}
                     </td>
@@ -1634,7 +1695,7 @@ export function AdminCatalogOps({
                   setWhName('');
                   setWhCode('');
                   setWhCity('');
-                  setWhCountry('US');
+                  setWhCountry('IR');
                   setWhActive(true);
                 }}
                 className="px-2 py-2 border border-[#E2E3E0]"

@@ -22,7 +22,7 @@ import {
   CREATOR_INFO,
   HERO_IMAGE_URL,
 } from '../shared/catalog';
-import type { CategoryId, CmsHomepageData, Product } from '../types/commerce';
+import type { CategoryId, CmsHomepageData, InventoryRecord, Product } from '../types/commerce';
 import {
   AnimatedNumber,
   EASE_OUT_EXPO,
@@ -429,6 +429,7 @@ function HeroSection({
  */
 function CompleteKitBuilder({
   products,
+  inventoryBySku,
   locale,
   money,
   num,
@@ -437,6 +438,7 @@ function CompleteKitBuilder({
   onNavigate,
 }: {
   products: Product[];
+  inventoryBySku: Record<string, InventoryRecord>;
   locale: 'en' | 'fa';
   money: (cents: number) => string;
   num: (n: number) => string;
@@ -444,6 +446,16 @@ function CompleteKitBuilder({
   onAddKit: (items: Array<{ product: Product; variantIdx: number }>) => void;
   onNavigate: (to: string) => void;
 }) {
+  const getStock = (v: Product['variants'][number]) =>
+    inventoryBySku[v.sku]?.availableStock ?? v.defaultStock;
+
+  const findDefaultIdx = (p: Product) => {
+    const preferred = Math.min(1, p.variants.length - 1);
+    if (p.variants[preferred] && getStock(p.variants[preferred]) > 0) return preferred;
+    const firstInStock = p.variants.findIndex((v) => getStock(v) > 0);
+    return firstInStock >= 0 ? firstInStock : preferred;
+  };
+
   const kitProducts = useMemo(
     () =>
       KIT_BUNDLE_IDS.map((id) => products.find((p) => p.id === id)).filter(
@@ -467,8 +479,12 @@ function CompleteKitBuilder({
     .filter((p) => selectedIds.includes(p.id))
     .map((product) => ({
       product,
-      variantIdx: sizeById[product.id] ?? Math.min(1, product.variants.length - 1),
-    }));
+      variantIdx: sizeById[product.id] ?? findDefaultIdx(product),
+    }))
+    .filter(({ product, variantIdx }) => {
+      const v = product.variants[variantIdx] ?? product.variants[0];
+      return Boolean(v && getStock(v) > 0);
+    });
 
   const subtotalCents = chosen.reduce(
     (sum, entry) => sum + (entry.product.variants[entry.variantIdx]?.priceCents ?? entry.product.basePriceCents),
@@ -507,8 +523,9 @@ function CompleteKitBuilder({
           <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-5">
             {kitProducts.map((p) => {
               const isSelected = selectedIds.includes(p.id);
-              const vIdx = sizeById[p.id] ?? Math.min(1, p.variants.length - 1);
+              const vIdx = sizeById[p.id] ?? findDefaultIdx(p);
               const variant = p.variants[vIdx] ?? p.variants[0];
+              const variantStock = getStock(variant);
               const title = locale === 'fa' ? p.titleFa : p.titleEn;
 
               return (
@@ -557,27 +574,37 @@ function CompleteKitBuilder({
                       </div>
                       <p className="text-xs font-mono-num text-[#55585E] mt-0.5">
                         {money(variant.priceCents)}
+                        {variantStock <= 0 && (
+                          <span className="ms-2 text-[#B42318]">{t('Sold out', 'ناموجود')}</span>
+                        )}
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1" dir="ltr">
-                      {p.variants.slice(0, 5).map((v, idx) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => {
-                            setSizeById((prev) => ({ ...prev, [p.id]: idx }));
-                            if (!isSelected) setSelectedIds((prev) => [...prev, p.id]);
-                          }}
-                          className={`px-2 py-0.5 text-[11px] font-mono-num border transition-colors ${
-                            idx === vIdx && isSelected
-                              ? 'bg-[#111214] border-[#111214] text-white'
-                              : 'border-[#E3E3DF] text-[#55585E] hover:border-[#111214]'
-                          }`}
-                        >
-                          {v.size.replace(/^EU\s+/i, '')}
-                        </button>
-                      ))}
+                      {p.variants.slice(0, 5).map((v, idx) => {
+                        const out = getStock(v) <= 0;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            disabled={out}
+                            onClick={() => {
+                              if (out) return;
+                              setSizeById((prev) => ({ ...prev, [p.id]: idx }));
+                              if (!isSelected) setSelectedIds((prev) => [...prev, p.id]);
+                            }}
+                            className={`px-2 py-0.5 text-[11px] font-mono-num border transition-colors ${
+                              out
+                                ? 'border-[#E3E3DF] text-[#B4B6BA] line-through cursor-not-allowed'
+                                : idx === vIdx && isSelected
+                                ? 'bg-[#111214] border-[#111214] text-white'
+                                : 'border-[#E3E3DF] text-[#55585E] hover:border-[#111214]'
+                            }`}
+                          >
+                            {v.size.replace(/^EU\s+/i, '')}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -669,6 +696,7 @@ export function HomePage() {
   const {
     cms,
     products,
+    inventoryBySku,
     vendors,
     campaigns,
     catalogLoading,
@@ -1058,23 +1086,31 @@ export function HomePage() {
                           >
                             {t('View product', 'مشاهده محصول')}
                           </button>
-                          {activeShowcase.variants[0] && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                addToCart({
-                                  productId: activeShowcase.id,
-                                  variantId: activeShowcase.variants[0].id,
-                                  sku: activeShowcase.variants[0].sku,
-                                  quantity: 1,
-                                })
-                              }
-                              className="btn-sheen inline-flex items-center justify-center gap-1.5 py-3 px-5 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] transition-colors whitespace-nowrap"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>{t('Add', 'افزودن')}</span>
-                            </button>
-                          )}
+                          {(() => {
+                            const addVariant =
+                              activeShowcase.variants.find(
+                                (v) => (inventoryBySku[v.sku]?.availableStock ?? v.defaultStock) > 0,
+                              ) ?? null;
+                            return (
+                              <button
+                                type="button"
+                                disabled={!addVariant}
+                                onClick={() => {
+                                  if (!addVariant) return;
+                                  addToCart({
+                                    productId: activeShowcase.id,
+                                    variantId: addVariant.id,
+                                    sku: addVariant.sku,
+                                    quantity: 1,
+                                  });
+                                }}
+                                className="btn-sheen inline-flex items-center justify-center gap-1.5 py-3 px-5 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] disabled:bg-white/15 disabled:text-white/45 transition-colors whitespace-nowrap"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>{addVariant ? t('Add', 'افزودن') : t('Sold out', 'ناموجود')}</span>
+                              </button>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -1264,6 +1300,7 @@ export function HomePage() {
 
                 <CompleteKitBuilder
                   products={products}
+                  inventoryBySku={inventoryBySku}
                   locale={locale}
                   money={money}
                   num={num}

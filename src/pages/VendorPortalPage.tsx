@@ -40,33 +40,49 @@ export function VendorPortalPage() {
       setVendorOrders([]);
       return;
     }
+    let active = true;
     void (async () => {
       try {
         const appSnap = await getDocs(
           query(collection(db, 'vendorApplications'), where('applicantUid', '==', user.uid), limit(10)),
         );
+        if (!active) return;
         setMyApps(appSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<VendorApplication, 'id'>) })));
         if (myVendor) {
           const voSnap = await getDocs(
             query(collection(db, 'vendorOrders'), where('vendorOwnerUid', '==', user.uid), limit(50)),
           );
+          if (!active) return;
           setVendorOrders(voSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<VendorOrder, 'id'>) })));
+        } else {
+          setVendorOrders([]);
         }
       } catch {
         // ignore if no docs
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [user?.uid, myVendor?.id]);
 
   const submitApplication = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !user.email) return;
+    const cleanStudio = studioName.trim();
+    if (cleanStudio.length < 2) {
+      pushToast({
+        tone: 'danger',
+        message: t('Please enter a studio or brand name (at least 2 characters).', 'نام استودیو یا برند باید حداقل ۲ حرف باشد.'),
+      });
+      return;
+    }
     setSubmitting(true);
     try {
       const payload = {
         applicantUid: user.uid,
         applicantEmail: user.email,
-        studioName: studioName.trim().slice(0, 120),
+        studioName: cleanStudio.slice(0, 120),
         country,
         categoryFocus,
         notes: notes.trim().slice(0, 1200),
@@ -251,13 +267,13 @@ export function VendorPortalPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <input required minLength={2} placeholder={t('Studio / Brand name', 'نام استودیو یا برند')} value={studioName} onChange={(e) => setStudioName(e.target.value)} className="px-3.5 py-2.5 border border-[#C9CBC6]" />
                 <select value={country} onChange={(e) => setCountry(e.target.value)} className="px-3.5 py-2.5 border border-[#C9CBC6] bg-white">
-                  <option value="IR">Iran (IR)</option>
-                  <option value="AE">UAE (AE)</option>
-                  <option value="CH">Switzerland (CH)</option>
-                  <option value="DE">Germany (DE)</option>
-                  <option value="IT">Italy (IT)</option>
-                  <option value="JP">Japan (JP)</option>
-                  <option value="US">United States (US)</option>
+                  <option value="IR">{t('Iran (IR)', 'ایران')}</option>
+                  <option value="AE">{t('UAE (AE)', 'امارات')}</option>
+                  <option value="CH">{t('Switzerland (CH)', 'سوئیس')}</option>
+                  <option value="DE">{t('Germany (DE)', 'آلمان')}</option>
+                  <option value="IT">{t('Italy (IT)', 'ایتالیا')}</option>
+                  <option value="JP">{t('Japan (JP)', 'ژاپن')}</option>
+                  <option value="US">{t('United States (US)', 'ایالات متحده')}</option>
                 </select>
                 <select value={categoryFocus} onChange={(e) => setCategoryFocus(e.target.value)} className="sm:col-span-2 px-3.5 py-2.5 border border-[#C9CBC6] bg-white">
                   <option value="jerseys">{t('Jerseys & Kits', 'پیراهن و کیت')}</option>

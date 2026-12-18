@@ -81,8 +81,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const [authErrorState, setAuthErrorState] = useState<AuthErrorState | null>(null);
   const signingInRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
   const loadUserRecords = useCallback(async (fbUser: User) => {
+    const seq = ++loadSeqRef.current;
     const userRef = doc(db, 'users', fbUser.uid);
     let loadedProfile: UserProfile | null = null;
     try {
@@ -134,6 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
+    if (loadSeqRef.current !== seq) return;
     setProfile(loadedProfile);
     setStaffRole(resolvedRole);
   }, []);
@@ -141,15 +144,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
       setUser(fbUser);
       if (fbUser) {
         setAuthErrorState(null);
         await loadUserRecords(fbUser);
       } else {
+        loadSeqRef.current += 1;
         setProfile(null);
         setStaffRole(null);
       }
-      setAuthReady(true);
+      if (active) setAuthReady(true);
     });
 
     if (isTopLevelWindow()) {

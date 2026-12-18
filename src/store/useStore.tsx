@@ -160,7 +160,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const navigate = useCallback((to: string) => {
     const url = new URL(to, window.location.origin);
-    window.history.pushState({}, '', url.pathname + url.search);
+    window.history.pushState({}, '', url.pathname + url.search + url.hash);
     setLoc({ path: url.pathname, search: url.search });
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
@@ -372,11 +372,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       await batch.commit();
       setFirestoreInitialized(true);
       await refreshCatalog();
+      const baselineProductCount = BASELINE_PRODUCTS.length;
+      const baselineSkuCount = BASELINE_PRODUCTS.reduce((sum, p) => sum + p.variants.length, 0);
       pushToast({
         tone: 'ok',
         message: t(
-          'Arsenal catalog, 32 SKU records, warehouses, coupons, and CMS saved to Firestore.',
-          'کاتالوگ آرسنال، ۳۲ کد موجودی، انبارها، کدهای تخفیف و تنظیمات صفحه در پایگاه داده ذخیره شدند.',
+          `Arsenal catalog (${baselineProductCount} products, ${baselineSkuCount} SKU records), warehouses, coupons, and CMS saved to Firestore.`,
+          `کاتالوگ آرسنال (${new Intl.NumberFormat('fa-IR').format(baselineProductCount)} محصول، ${new Intl.NumberFormat('fa-IR').format(baselineSkuCount)} کد موجودی)، انبارها، کدهای تخفیف و تنظیمات صفحه در پایگاه داده ذخیره شدند.`,
         ),
       });
     } catch (err) {
@@ -387,18 +389,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Sync guest cart into Firestore /users/{uid}/carts/active on sign-in
   const cartSyncedUid = useRef<string | null>(null);
+  const cartHydratedUid = useRef<string | null>(null);
   useEffect(() => {
     if (!authReady || !user) {
       cartSyncedUid.current = null;
+      cartHydratedUid.current = null;
       return;
     }
     if (cartSyncedUid.current === user.uid) return;
-    cartSyncedUid.current = user.uid;
+    const uid = user.uid;
+    cartSyncedUid.current = uid;
+    cartHydratedUid.current = null;
 
     void (async () => {
       try {
-        const ref = doc(db, 'users', user.uid, 'carts', 'active');
+        const ref = doc(db, 'users', uid, 'carts', 'active');
         const snap = await getDoc(ref);
+        if (cartSyncedUid.current !== uid) return;
         if (snap.exists()) {
           const remote = ((snap.data()?.items as CartItem[] | undefined) ?? []).filter(
             (i) => i?.productId && !i.productId.startsWith('kvn-'),
@@ -417,17 +424,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (err) {
         console.error('Cart load skipped:', err);
+      } finally {
+        if (cartSyncedUid.current === uid) {
+          cartHydratedUid.current = uid;
+        }
       }
     })();
   }, [authReady, user]);
 
-  // Persist cart to localStorage and debounced to Firestore when authenticated
+  // Persist cart to localStorage and debounced to Firestore when authenticated (only after remote hydration completes)
   const syncTimer = useRef<number | null>(null);
   useEffect(() => {
     writeJson(LS_CART, cart);
-    if (!user || !user.emailVerified) return;
+    if (!user || !user.emailVerified || cartHydratedUid.current !== user.uid) return;
     if (syncTimer.current) window.clearTimeout(syncTimer.current);
     syncTimer.current = window.setTimeout(() => {
+      if (cartHydratedUid.current !== user.uid) return;
       void setDoc(doc(db, 'users', user.uid, 'carts', 'active'), {
         items: cart.slice(0, 50),
         couponCode: couponCode.slice(0, 40),
@@ -458,12 +470,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         inventoryBySku,
         coupon: resolvedCoupon,
         couponCodeAttempted: couponCode,
+        customerEmail: user?.email ?? null,
         country: shippingCountry,
         shippingMethod,
         giftWrap,
         currency,
       }),
-    [cart, allProducts, inventoryBySku, resolvedCoupon, couponCode, shippingCountry, shippingMethod, giftWrap, currency],
+    [cart, allProducts, inventoryBySku, resolvedCoupon, couponCode, user?.email, shippingCountry, shippingMethod, giftWrap, currency],
   );
 
   const cartCount = useMemo(() => cart.reduce((s, i) => s + i.quantity, 0), [cart]);
@@ -499,48 +512,48 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const removeFromCart = useCallback(
     (sku: string) => {
-      setCart((prev) => {
-        const removed = prev.find((x) => x.sku === sku);
-        if (removed) {
-          pushToast({
-            message: t('Removed from bag.', 'از سبد خرید حذف شد.'),
-            actionLabel: t('Undo', 'بازگردانی'),
-            onAction: () => {
-              setCart((curr) => (curr.some((x) => x.sku === removed.sku) ? curr : [...curr, removed]));
-            },
-          });
-        }
-        return prev.filter((x) => x.sku !== sku);
-      });
+      const removed = cart.find((x) => x.sku === sku);
+      setCart((prev) => prev.filter((x) => x.sku !== sku));
+      if (removed) {
+        pushToast({
+          message: t('Removed from bag.', 'از سبد خرید حذف شد.'),
+          actionLabel: t('Undo', 'بازگردانی'),
+          onAction: () => {
+            setCart((curr) => (curr.some((x) => x.sku === removed.sku) ? curr : [...curr, removed]));
+          },
+        });
+      }
     },
-    [pushToast, t],
+    [cart, pushToast, t],
   );
 
-  const saveItemForLater = useCallback((sku: string) => {
-    setCart((prev) => {
-      const target = prev.find((x) => x.sku === sku);
-      if (target) {
-        setSavedForLater((s) => (s.some((x) => x.sku === sku) ? s : [...s, target]));
-      }
-      return prev.filter((x) => x.sku !== sku);
-    });
-  }, []);
+  const saveItemForLater = useCallback(
+    (sku: string) => {
+      const target = cart.find((x) => x.sku === sku);
+      if (!target) return;
+      setCart((prev) => prev.filter((x) => x.sku !== sku));
+      setSavedForLater((s) => (s.some((x) => x.sku === sku) ? s : [...s, target]));
+    },
+    [cart],
+  );
 
-  const moveSavedToCart = useCallback((sku: string) => {
-    setSavedForLater((prev) => {
-      const target = prev.find((x) => x.sku === sku);
-      if (target) {
-        setCart((c) => (c.some((x) => x.sku === sku) ? c : [...c, target]));
-      }
-      return prev.filter((x) => x.sku !== sku);
-    });
-  }, []);
+  const moveSavedToCart = useCallback(
+    (sku: string) => {
+      const target = savedForLater.find((x) => x.sku === sku);
+      if (!target) return;
+      setSavedForLater((prev) => prev.filter((x) => x.sku !== sku));
+      setCart((c) => (c.some((x) => x.sku === sku) ? c : [...c, target]));
+    },
+    [savedForLater],
+  );
 
   const removeSavedItem = useCallback((sku: string) => {
     setSavedForLater((prev) => prev.filter((x) => x.sku !== sku));
   }, []);
 
+  const couponReqSeqRef = useRef(0);
   const setCouponCode = useCallback(async (raw: string) => {
+    const reqSeq = ++couponReqSeqRef.current;
     const code = raw.trim().toUpperCase();
     setCouponCodeState(code);
     if (!code) {
@@ -550,6 +563,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       if (/^[A-Z0-9_-]{3,40}$/.test(code)) {
         const snap = await getDoc(doc(db, 'coupons', code));
+        if (couponReqSeqRef.current !== reqSeq) return;
         if (snap.exists()) {
           setResolvedCoupon(snap.data() as Coupon);
           return;
@@ -558,16 +572,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // fall through to baseline coupons
     }
+    if (couponReqSeqRef.current !== reqSeq) return;
     const base = BASELINE_COUPONS.find((c) => c.code === code) ?? null;
     setResolvedCoupon(base);
   }, []);
 
   const clearCoupon = useCallback(() => {
+    couponReqSeqRef.current += 1;
     setCouponCodeState('');
     setResolvedCoupon(null);
   }, []);
 
   const clearCart = useCallback(() => {
+    couponReqSeqRef.current += 1;
     setCart([]);
     setCouponCodeState('');
     setResolvedCoupon(null);
@@ -577,17 +594,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const toggleWishlist = useCallback(
     (productId: string) => {
-      setWishlist((prev) => {
-        const exists = prev.includes(productId);
-        pushToast({
-          message: exists
-            ? t('Removed from saved items.', 'از فهرست علاقه‌مندی حذف شد.')
-            : t('Saved to your list.', 'در فهرست علاقه‌مندی ذخیره شد.'),
-        });
-        return exists ? prev.filter((id) => id !== productId) : [productId, ...prev.slice(0, 49)];
+      const exists = wishlist.includes(productId);
+      setWishlist((prev) =>
+        prev.includes(productId) ? prev.filter((id) => id !== productId) : [productId, ...prev.slice(0, 49)],
+      );
+      pushToast({
+        message: exists
+          ? t('Removed from saved items.', 'از فهرست علاقه‌مندی حذف شد.')
+          : t('Saved to your list.', 'در فهرست علاقه‌مندی ذخیره شد.'),
       });
     },
-    [pushToast, t],
+    [wishlist, pushToast, t],
   );
 
   const trackProductView = useCallback((productId: string) => {
@@ -596,16 +613,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const toggleCompare = useCallback(
     (productId: string) => {
-      setCompareIds((prev) => {
-        if (prev.includes(productId)) return prev.filter((id) => id !== productId);
-        if (prev.length >= 4) {
-          pushToast({ message: t('Compare up to 4 items at once.', 'حداکثر ۴ محصول هم‌زمان قابل مقایسه است.') });
-          return prev;
-        }
-        return [...prev, productId];
-      });
+      if (compareIds.includes(productId)) {
+        setCompareIds((prev) => prev.filter((id) => id !== productId));
+        return;
+      }
+      if (compareIds.length >= 4) {
+        pushToast({ message: t('Compare up to 4 items at once.', 'حداکثر ۴ محصول هم‌زمان قابل مقایسه است.') });
+        return;
+      }
+      setCompareIds((prev) => (prev.includes(productId) || prev.length >= 4 ? prev : [...prev, productId]));
     },
-    [pushToast, t],
+    [compareIds, pushToast, t],
   );
 
   const clearCompare = useCallback(() => setCompareIds([]), []);
@@ -620,19 +638,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (q: string) => {
       const clean = q.trim();
       if (!clean) return;
+      const exists = savedSearches.some((x) => x.toLowerCase() === clean.toLowerCase());
       setSavedSearches((prev) => {
-        const exists = prev.some((x) => x.toLowerCase() === clean.toLowerCase());
-        pushToast({
-          message: exists ? t('Removed saved search.', 'جستجوی ذخیره‌شده حذف شد.') : t('Search saved.', 'جستجو ذخیره شد.'),
-        });
-        return exists ? prev.filter((x) => x.toLowerCase() !== clean.toLowerCase()) : [clean, ...prev.slice(0, 11)];
+        const has = prev.some((x) => x.toLowerCase() === clean.toLowerCase());
+        return has ? prev.filter((x) => x.toLowerCase() !== clean.toLowerCase()) : [clean, ...prev.slice(0, 11)];
+      });
+      pushToast({
+        message: exists ? t('Removed saved search.', 'جستجوی ذخیره‌شده حذف شد.') : t('Search saved.', 'جستجو ذخیره شد.'),
       });
     },
-    [pushToast, t],
+    [savedSearches, pushToast, t],
   );
 
-  // Silence unused limit warning via export usage elsewhere; keep reference clean
-  void limit;
 
   const value = useMemo<StoreContextValue>(
     () => ({

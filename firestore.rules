@@ -330,7 +330,7 @@ service cloud.firestore {
 
     function isValidCoupon(data, couponId) {
       return data.keys().hasAll(['code', 'type', 'value', 'minSubtotalCents', 'noStacking', 'active', 'updatedAt'])
-        && data.keys().hasOnly(['code', 'type', 'value', 'minSubtotalCents', 'maxUses', 'usedCount', 'noStacking', 'active', 'expiresAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'type', 'value', 'minSubtotalCents', 'maxUses', 'usedCount', 'noStacking', 'active', 'visibility', 'allowedEmail', 'startsAt', 'expiresAt', 'note', 'updatedAt'])
         && data.code == couponId
         && isStr(data.code, 3, 40) && data.code.matches('^[A-Z0-9_\\-]+$')
         && data.type in ['percent', 'fixed', 'free_shipping']
@@ -340,7 +340,11 @@ service cloud.firestore {
         && (!('usedCount' in data) || (data.usedCount is int && data.usedCount >= 0))
         && data.noStacking is bool
         && data.active is bool
+        && (!('visibility' in data) || data.visibility in ['private', 'public'])
+        && isOptStr(data, 'allowedEmail', 254)
+        && isOptStr(data, 'startsAt', 64)
         && isOptStr(data, 'expiresAt', 64)
+        && isOptStr(data, 'note', 240)
         && data.updatedAt is timestamp;
     }
 
@@ -750,8 +754,15 @@ service cloud.firestore {
         && isValidCoupon(incoming(), couponId)
         && incoming().code == existing().code
         && incoming().updatedAt == request.time
-        && canManageMarketing()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'value', 'minSubtotalCents', 'maxUses', 'usedCount', 'noStacking', 'active', 'expiresAt', 'updatedAt']);
+        && (
+          (canManageMarketing()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'value', 'minSubtotalCents', 'maxUses', 'usedCount', 'noStacking', 'active', 'visibility', 'allowedEmail', 'startsAt', 'expiresAt', 'note', 'updatedAt']))
+          || (existing().active == true
+            && (!('maxUses' in existing()) || existing().maxUses == 0 || existing().get('usedCount', 0) < existing().maxUses)
+            && (!('allowedEmail' in existing()) || existing().allowedEmail == '' || existing().allowedEmail.lower() == request.auth.token.email.lower())
+            && incoming().usedCount == existing().get('usedCount', 0) + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']))
+        );
       allow delete: if isValidId(couponId) && canManageMarketing();
     }
 

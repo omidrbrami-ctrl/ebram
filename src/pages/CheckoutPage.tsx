@@ -8,14 +8,13 @@ import {
   query,
   runTransaction,
   serverTimestamp,
-  writeBatch,
 } from 'firebase/firestore';
 import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { db, formatFriendlyFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { SHIPPING_METHODS } from '../shared/catalog';
-import { formatStatusLabel, generateOrderNumber } from '../shared/commerce';
+import { formatPaymentMethodLabel, formatStatusLabel, generateOrderNumber } from '../shared/commerce';
 import type {
   CartQuote,
   OrderStatus,
@@ -37,7 +36,7 @@ const STEPS = [
 
 export function CheckoutPage() {
   const { user, profile, signInWithGoogle, getIdToken } = useAuth();
-  const { locale, currency, money, t } = useI18n();
+  const { locale, currency, money, num, t } = useI18n();
   const {
     cart,
     quote: localQuote,
@@ -96,36 +95,50 @@ export function CheckoutPage() {
     idempotencyKeyRef.current = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   }, [cartFingerprint, paymentMethod, couponCode, shippingMethod, giftWrap, address.country]);
 
+  const appliedAddrUidRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (user) {
       setCustomerEmail(user.email || '');
-      setCustomerName(profile?.displayName || user.displayName || '');
-      setPhone(profile?.phone || '');
+      setCustomerName((prev) => prev || profile?.displayName || user.displayName || '');
+      setPhone((prev) => prev || profile?.phone || '');
       setAddress((prev) => ({
         ...prev,
         fullName: prev.fullName || profile?.displayName || user.displayName || '',
         phone: prev.phone || profile?.phone || '',
       }));
-      void (async () => {
-        try {
-          const snap = await getDocs(query(collection(db, 'users', user.uid, 'addresses'), limit(15)));
-          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as ShippingAddress) }));
-          setSavedAddresses(list);
-          const def = list.find((a) => a.isDefault) ?? list[0];
-          if (def) {
-            setAddress(def);
-            setShippingCountry(def.country);
+      if (appliedAddrUidRef.current !== user.uid) {
+        appliedAddrUidRef.current = user.uid;
+        void (async () => {
+          try {
+            const snap = await getDocs(query(collection(db, 'users', user.uid, 'addresses'), limit(15)));
+            if (appliedAddrUidRef.current !== user.uid) return;
+            const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as ShippingAddress) }));
+            setSavedAddresses(list);
+            const def = list.find((a) => a.isDefault) ?? list[0];
+            if (def) {
+              setAddress(def);
+              setShippingCountry(def.country);
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
-        }
-      })();
+        })();
+      }
+    } else {
+      appliedAddrUidRef.current = null;
+      setCustomerEmail('');
+      setCustomerName('');
+      setPhone('');
+      setSavedAddresses([]);
     }
   }, [user, profile, setShippingCountry]);
 
   // Fetch authoritative server quote whenever entering Review step
   useEffect(() => {
     if (step !== 5 || cart.length === 0) return;
+    let active = true;
+    setServerQuote(null);
     void (async () => {
       try {
         const token = await getIdToken();
@@ -143,14 +156,17 @@ export function CheckoutPage() {
             currency,
           }),
         });
-        if (resp.ok) {
+        if (active && resp.ok) {
           const data = (await resp.json()) as { quote: CartQuote };
           setServerQuote(data.quote);
         }
       } catch {
-        setServerQuote(null);
+        if (active) setServerQuote(null);
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [step, cart, couponCode, address.country, shippingMethod, giftWrap, currency, getIdToken]);
 
   const quote = serverQuote ?? localQuote;
@@ -257,50 +273,13 @@ export function CheckoutPage() {
         return;
       }
 
-      // 3. Atomic transactional inventory reservation (all reads strictly before all writes)
-      await runTransaction(db, async (tx) => {
-        const qtyBySku = new Map<string, number>();
-        for (const line of finalQuote.lines) {
-          qtyBySku.set(line.sku, (qtyBySku.get(line.sku) ?? 0) + line.quantity);
-        }
-        const entries = Array.from(qtyBySku.entries());
-        const snapshots = await Promise.all(entries.map(([sku]) => tx.get(doc(db, 'inventory', sku))));
-
-        const pendingUpdates: Array<{ sku: string; availableStock: number; reservedStock: number }> = [];
-        for (let i = 0; i < entries.length; i++) {
-          const [sku, needed] = entries[i];
-          const snap = snapshots[i];
-          if (snap.exists()) {
-            const avail = Number(snap.data().availableStock ?? 0);
-            const reserved = Number(snap.data().reservedStock ?? 0);
-            if (avail < needed) {
-              throw new Error(`Insufficient live stock for ${sku}.`);
-            }
-            pendingUpdates.push({
-              sku,
-              availableStock: avail - needed,
-              reservedStock: reserved + needed,
-            });
-          }
-        }
-
-        for (const u of pendingUpdates) {
-          tx.update(doc(db, 'inventory', u.sku), {
-            availableStock: u.availableStock,
-            reservedStock: u.reservedStock,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      });
-
-      // 4. Write Order + scoped VendorOrder allocations in a single batch
+      // 3. Atomic transactional inventory reservation + Order + scoped VendorOrder allocations
       const orderRef = doc(collection(db, 'orders'));
       const orderNumber = generateOrderNumber();
       const orderStatus: OrderStatus =
         intent.status === 'test_succeeded' ? 'confirmed' : 'pending_payment';
       const paymentStatus: PaymentStatus = intent.status as PaymentStatus;
 
-      const batch = writeBatch(db);
       const cleanAddress = {
         label: address.label.slice(0, 60),
         fullName: address.fullName.trim().slice(0, 120),
@@ -328,32 +307,6 @@ export function CheckoutPage() {
         ...(l.imageUrl ? { imageUrl: l.imageUrl } : {}),
       }));
 
-      batch.set(orderRef, {
-        orderNumber,
-        userId: user.uid,
-        customerEmail: user.email || customerEmail.trim(),
-        customerName: (customerName.trim() || address.fullName.trim()).slice(0, 120),
-        items: orderItems,
-        currency,
-        subtotalCents: finalQuote.subtotalCents,
-        discountCents: finalQuote.discountCents,
-        shippingCents: finalQuote.shippingCents,
-        taxCents: finalQuote.taxCents,
-        giftWrapCents: finalQuote.giftWrapCents,
-        totalCents: finalQuote.totalCents,
-        ...(finalQuote.couponApplied ? { couponCode: finalQuote.couponApplied } : {}),
-        shippingMethod,
-        shippingAddress: cleanAddress,
-        paymentMethod,
-        paymentIntentId: intent.id,
-        paymentStatus,
-        isTestMode: intent.isTestMode,
-        status: orderStatus,
-        ...(orderNote.trim() ? { orderNote: orderNote.trim().slice(0, 500) } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
       // Group items by vendorId for strict vendor isolation
       const byVendor = new Map<string, typeof orderItems>();
       for (const item of orderItems) {
@@ -361,28 +314,139 @@ export function CheckoutPage() {
         list.push(item);
         byVendor.set(item.vendorId, list);
       }
-      for (const [vendorId, vItems] of byVendor.entries()) {
+      const vendorOrderWrites = Array.from(byVendor.entries()).map(([vendorId, vItems]) => {
         const vendor = vendors.find((v) => v.id === vendorId);
         const gross = vItems.reduce((s, i) => s + i.lineTotalCents, 0);
         const rate = vendor?.commissionRatePct ?? 12;
         const commission = Math.round((gross * rate) / 100);
-        batch.set(doc(collection(db, 'vendorOrders')), {
-          orderId: orderRef.id,
+        return {
+          ref: doc(collection(db, 'vendorOrders')),
+          data: {
+            orderId: orderRef.id,
+            orderNumber,
+            vendorId,
+            vendorOwnerUid: vendor?.ownerUid || 'platform',
+            buyerUid: user.uid,
+            items: vItems,
+            grossCents: gross,
+            commissionCents: commission,
+            netPayoutCents: Math.max(0, gross - commission),
+            status: 'allocated' as const,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        };
+      });
+
+      await runTransaction(db, async (tx) => {
+        const qtyBySku = new Map<string, number>();
+        for (const line of finalQuote.lines) {
+          qtyBySku.set(line.sku, (qtyBySku.get(line.sku) ?? 0) + line.quantity);
+        }
+        const entries = Array.from(qtyBySku.entries());
+        const appliedCouponCode = finalQuote.couponApplied?.trim().toUpperCase() || null;
+        const couponRef = appliedCouponCode ? doc(db, 'coupons', appliedCouponCode) : null;
+        const [snapshots, couponSnap] = await Promise.all([
+          Promise.all(entries.map(([sku]) => tx.get(doc(db, 'inventory', sku)))),
+          couponRef ? tx.get(couponRef) : Promise.resolve(null),
+        ]);
+
+        const pendingUpdates: Array<{ sku: string; availableStock: number; reservedStock: number }> = [];
+        for (let i = 0; i < entries.length; i++) {
+          const [sku, needed] = entries[i];
+          const snap = snapshots[i];
+          if (snap.exists()) {
+            const avail = Number(snap.data().availableStock ?? 0);
+            const reserved = Number(snap.data().reservedStock ?? 0);
+            if (avail < needed) {
+              throw new Error(`Insufficient live stock for ${sku}.`);
+            }
+            pendingUpdates.push({
+              sku,
+              availableStock: avail - needed,
+              reservedStock: reserved + needed,
+            });
+          }
+        }
+
+        let couponUsedNext: number | null = null;
+        if (couponRef && couponSnap && couponSnap.exists()) {
+          const cp = couponSnap.data() as {
+            active?: boolean;
+            maxUses?: number;
+            usedCount?: number;
+            allowedEmail?: string;
+            startsAt?: string;
+            expiresAt?: string;
+          };
+          const nowMs = Date.now();
+          const startMs = cp.startsAt
+            ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(cp.startsAt.trim()) ? `${cp.startsAt.trim()}T00:00:00.000Z` : cp.startsAt).getTime()
+            : NaN;
+          const endMs = cp.expiresAt
+            ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(cp.expiresAt.trim()) ? `${cp.expiresAt.trim()}T23:59:59.999Z` : cp.expiresAt).getTime()
+            : NaN;
+          const usedNow = Number(cp.usedCount ?? 0);
+          const maxUses = Number(cp.maxUses ?? 0);
+          const allowed = (cp.allowedEmail ?? '').trim().toLowerCase();
+          const buyer = (user.email ?? '').trim().toLowerCase();
+          if (
+            cp.active === false ||
+            (!Number.isNaN(startMs) && startMs > nowMs) ||
+            (!Number.isNaN(endMs) && endMs < nowMs) ||
+            (maxUses > 0 && usedNow >= maxUses) ||
+            (allowed && allowed !== buyer)
+          ) {
+            throw new Error(`Coupon unavailable: ${appliedCouponCode}`);
+          }
+          couponUsedNext = usedNow + 1;
+        }
+
+        for (const u of pendingUpdates) {
+          tx.update(doc(db, 'inventory', u.sku), {
+            availableStock: u.availableStock,
+            reservedStock: u.reservedStock,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (couponRef && couponUsedNext !== null) {
+          tx.update(couponRef, {
+            usedCount: couponUsedNext,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        tx.set(orderRef, {
           orderNumber,
-          vendorId,
-          vendorOwnerUid: vendor?.ownerUid || 'platform',
-          buyerUid: user.uid,
-          items: vItems,
-          grossCents: gross,
-          commissionCents: commission,
-          netPayoutCents: Math.max(0, gross - commission),
-          status: 'allocated',
+          userId: user.uid,
+          customerEmail: user.email || customerEmail.trim(),
+          customerName: (customerName.trim() || address.fullName.trim()).slice(0, 120),
+          items: orderItems,
+          currency,
+          subtotalCents: finalQuote.subtotalCents,
+          discountCents: finalQuote.discountCents,
+          shippingCents: finalQuote.shippingCents,
+          taxCents: finalQuote.taxCents,
+          giftWrapCents: finalQuote.giftWrapCents,
+          totalCents: finalQuote.totalCents,
+          ...(finalQuote.couponApplied ? { couponCode: finalQuote.couponApplied } : {}),
+          shippingMethod,
+          shippingAddress: cleanAddress,
+          paymentMethod,
+          paymentIntentId: intent.id,
+          paymentStatus,
+          isTestMode: intent.isTestMode,
+          status: orderStatus,
+          ...(orderNote.trim() ? { orderNote: orderNote.trim().slice(0, 500) } : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      }
 
-      await batch.commit();
+        for (const vo of vendorOrderWrites) {
+          tx.set(vo.ref, vo.data);
+        }
+      });
       setConfirmedOrder({
         orderNumber,
         status: orderStatus,
@@ -403,6 +467,14 @@ export function CheckoutPage() {
           t(
             `Insufficient live stock for ${sku}. Please adjust your bag quantity.`,
             `موجودی لحظه‌ای برای کد کالا ${sku} کافی نیست. لطفاً تعداد آن را در سبد خرید کاهش دهید.`,
+          ),
+        );
+      } else if (rawMsg.startsWith('Coupon unavailable: ')) {
+        const code = rawMsg.replace('Coupon unavailable: ', '');
+        setError(
+          t(
+            `Coupon ${code} is no longer eligible (expired, paused, or limit reached). Remove it and retry.`,
+            `کد تخفیف ${code} دیگر معتبر نیست (منقضی، متوقف یا تکمیل ظرفیت شده). لطفاً آن را حذف کنید و دوباره تلاش کنید.`,
           ),
         );
       } else {
@@ -654,14 +726,14 @@ export function CheckoutPage() {
                     }}
                     className="px-3.5 py-2.5 text-sm border border-[#C9CBC6] bg-white"
                   >
-                    <option value="US">United States (US)</option>
-                    <option value="IR">Iran (IR)</option>
-                    <option value="AE">United Arab Emirates (AE)</option>
-                    <option value="DE">Germany (DE)</option>
-                    <option value="GB">United Kingdom (GB)</option>
-                    <option value="FR">France (FR)</option>
-                    <option value="CA">Canada (CA)</option>
-                    <option value="JP">Japan (JP)</option>
+                    <option value="US">{t('United States (US)', 'ایالات متحده (US)')}</option>
+                    <option value="IR">{t('Iran (IR)', 'ایران (IR)')}</option>
+                    <option value="AE">{t('United Arab Emirates (AE)', 'امارات متحده عربی (AE)')}</option>
+                    <option value="DE">{t('Germany (DE)', 'آلمان (DE)')}</option>
+                    <option value="GB">{t('United Kingdom (GB)', 'بریتانیا (GB)')}</option>
+                    <option value="FR">{t('France (FR)', 'فرانسه (FR)')}</option>
+                    <option value="CA">{t('Canada (CA)', 'کانادا (CA)')}</option>
+                    <option value="JP">{t('Japan (JP)', 'ژاپن (JP)')}</option>
                   </select>
                 </div>
                 <div className="flex gap-3">
@@ -810,7 +882,7 @@ export function CheckoutPage() {
                   </div>
                   <div className="p-4 flex justify-between gap-4">
                     <span className="text-[#585B60]">{t('Payment', 'پرداخت')}</span>
-                    <span className="font-mono-num">{paymentMethod}</span>
+                    <span>{formatPaymentMethodLabel(paymentMethod, locale)}</span>
                   </div>
                 </div>
                 {error && (
@@ -855,7 +927,7 @@ export function CheckoutPage() {
                 <div key={l.sku} className="py-3 flex justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-medium text-[#141517] truncate">
-                      {locale === 'fa' ? l.titleFa : l.titleEn} × {l.quantity}
+                      {locale === 'fa' ? l.titleFa : l.titleEn} × {num(l.quantity)}
                     </p>
                     <p className="text-[#585B60]">{locale === 'fa' ? l.variantLabelFa : l.variantLabelEn}</p>
                   </div>
@@ -874,12 +946,26 @@ export function CheckoutPage() {
                   <dd className="font-mono-num">−{money(quote.discountCents)}</dd>
                 </div>
               )}
+              {quote.giftWrapCents > 0 && (
+                <div className="flex justify-between text-[#585B60]">
+                  <dt>{t('Gift box', 'بسته‌بندی هدیه')}</dt>
+                  <dd className="font-mono-num">{money(quote.giftWrapCents)}</dd>
+                </div>
+              )}
               <div className="flex justify-between text-[#585B60]">
                 <dt>{t('Shipping', 'ارسال')}</dt>
                 <dd className="font-mono-num">{quote.shippingCents === 0 ? t('Free', 'رایگان') : money(quote.shippingCents)}</dd>
               </div>
               <div className="flex justify-between text-[#585B60]">
-                <dt>{t(`Tax (${(quote.taxRate * 100).toFixed(1)}%)`, `مالیات (${(quote.taxRate * 100).toFixed(1)}٪)`)}</dt>
+                <dt>
+                  {(() => {
+                    const pct = new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }).format(quote.taxRate * 100);
+                    return t(`Tax (${pct}%)`, `مالیات (${pct}٪)`);
+                  })()}
+                </dt>
                 <dd className="font-mono-num">{money(quote.taxCents)}</dd>
               </div>
               <div className="flex justify-between font-medium text-base pt-3 border-t border-[#E2E3E0]">

@@ -36,7 +36,7 @@ export function CatalogPage() {
   );
   const [brand, setBrand] = useState<string>('all');
   const [material, setMaterial] = useState<string>('all');
-  const [collection, setCollection] = useState<string>('all');
+  const [collection, setCollection] = useState<string>(() => urlParams.get('collection') || 'all');
   const catalogMaxPriceUsd = useMemo(() => {
     const highest = products.reduce((max, p) => Math.max(max, p.basePriceCents), 0);
     return Math.max(400, Math.ceil(highest / 1000) * 10);
@@ -44,10 +44,13 @@ export function CatalogPage() {
 
   const [inStockOnly, setInStockOnly] = useState(false);
   const [maxPriceUsd, setMaxPriceUsd] = useState<number>(catalogMaxPriceUsd);
+  const [maxPriceTouched, setMaxPriceTouched] = useState(false);
 
   useEffect(() => {
-    setMaxPriceUsd((prev) => (prev < catalogMaxPriceUsd && prev === 400 ? catalogMaxPriceUsd : prev));
-  }, [catalogMaxPriceUsd]);
+    if (!maxPriceTouched) {
+      setMaxPriceUsd(catalogMaxPriceUsd);
+    }
+  }, [catalogMaxPriceUsd, maxPriceTouched]);
 
   const parseSortParam = (raw: string | null): NonNullable<ProductFilterOptions['sort']> =>
     raw === 'newest' || raw === 'price_asc' || raw === 'price_desc' || raw === 'name_asc' || raw === 'featured'
@@ -63,10 +66,8 @@ export function CatalogPage() {
   useEffect(() => {
     setQuery(urlParams.get('q') ?? '');
     setCategory(parseCategoryParam(urlParams.get('category')));
-    const s = urlParams.get('sort');
-    if (s === 'newest' || s === 'price_asc' || s === 'price_desc' || s === 'name_asc' || s === 'featured') {
-      setSort(s);
-    }
+    setCollection(urlParams.get('collection') || 'all');
+    setSort(parseSortParam(urlParams.get('sort')));
   }, [urlParams]);
 
   const brands = useMemo(() => Array.from(new Set(products.map((p) => p.brand))).sort(), [products]);
@@ -113,6 +114,7 @@ export function CatalogPage() {
     setMaterial('all');
     setCollection('all');
     setInStockOnly(false);
+    setMaxPriceTouched(false);
     setMaxPriceUsd(catalogMaxPriceUsd);
     setSort('featured');
     navigate('/shop');
@@ -179,7 +181,10 @@ export function CatalogPage() {
           max={catalogMaxPriceUsd}
           step={10}
           value={maxPriceUsd}
-          onChange={(e) => setMaxPriceUsd(Number(e.target.value))}
+          onChange={(e) => {
+            setMaxPriceTouched(true);
+            setMaxPriceUsd(Number(e.target.value));
+          }}
           className="w-full accent-[#C8102E]"
           aria-label={t('Maximum price', 'سقف قیمت')}
         />
@@ -473,7 +478,7 @@ export function CatalogPage() {
             <button
               type="button"
               onClick={() => setLayout('grid3')}
-              aria-label="3-column grid"
+              aria-label={t('3-column grid', 'نمای سه‌ستونه')}
               className={`p-2 ${layout === 'grid3' ? 'bg-[#141517] text-white' : 'text-[#585B60]'}`}
             >
               <Grid3x3 className="w-3.5 h-3.5" />
@@ -481,7 +486,7 @@ export function CatalogPage() {
             <button
               type="button"
               onClick={() => setLayout('grid2')}
-              aria-label="2-column grid"
+              aria-label={t('2-column grid', 'نمای دوستونه')}
               className={`p-2 ${layout === 'grid2' ? 'bg-[#141517] text-white' : 'text-[#585B60]'}`}
             >
               <Grid2x2 className="w-3.5 h-3.5" />
@@ -489,7 +494,7 @@ export function CatalogPage() {
             <button
               type="button"
               onClick={() => setLayout('list')}
-              aria-label="List view"
+              aria-label={t('List view', 'نمای لیستی')}
               className={`p-2 ${layout === 'list' ? 'bg-[#141517] text-white' : 'text-[#585B60]'}`}
             >
               <List className="w-3.5 h-3.5" />

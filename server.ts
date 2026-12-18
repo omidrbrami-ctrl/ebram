@@ -376,6 +376,7 @@ app.post('/api/v1/cart/quote', rateLimit('quote', 90, 60_000), async (req, res) 
     inventoryBySku,
     coupon,
     couponCodeAttempted: parsed.data.couponCode,
+    customerEmail: auth?.email ?? null,
     country: parsed.data.country,
     shippingMethod: parsed.data.shippingMethod,
     giftWrap: parsed.data.giftWrap,
@@ -418,6 +419,7 @@ app.post('/api/v1/payments/intents', rateLimit('payments', 30, 60_000), async (r
     inventoryBySku,
     coupon,
     couponCodeAttempted: parsed.data.couponCode,
+    customerEmail: user.email ?? null,
     country: parsed.data.country,
     shippingMethod: parsed.data.shippingMethod,
     giftWrap: parsed.data.giftWrap,
@@ -512,6 +514,13 @@ app.post('/api/v1/payments/intents/:id/confirm', rateLimit('payments', 30, 60_00
   }
   const outcome = req.body?.outcome === 'fail' ? 'fail' : 'succeed';
   if (intent.method === 'card_test' || intent.method === 'zarinpal_test') {
+    if (intent.status !== 'requires_confirmation') {
+      res.status(409).json({
+        error: 'Payment intent has already been finalized.',
+        intent,
+      });
+      return;
+    }
     intent.status = outcome === 'fail' ? 'failed' : 'test_succeeded';
     intent.updatedAt = new Date().toISOString();
     res.json({ intent });
@@ -655,7 +664,7 @@ app.post('/api/v1/ai/assistant', rateLimit('ai', 20, 60_000), async (req, res) =
 
   const systemInstruction = [
     'You are the Arsenal Styling & Shopping Concierge — concise, sharp, stylish, honest, and helpful.',
-    'You specialize in Arsenal clothing and footwear: matchday jerseys, leather runners, football boots, anthem track jackets, heavyweight hoodies, tailored track trousers, and sneaker care.',
+    'You specialize in Arsenal clothing and footwear: matchday home, away, and marble third jerseys, leather runners, suede court lows, football boots, indoor turf trainers, anthem track jackets, waterproof storm parkas, heavyweight hoodies, merino half-zip knitwear, tailored track trousers, weekender duffle bags, and sneaker care.',
     parsed.data.locale === 'fa'
       ? 'Respond in natural, refined Persian (فارسی) unless the user asks in English.'
       : 'Respond in clear, modern English unless the user writes in Persian.',

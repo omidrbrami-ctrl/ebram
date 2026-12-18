@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUp, Menu, MessageSquare, Phone, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, Copy, Menu, MessageSquare, Phone, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAuth } from '../firebase/auth';
 import { useI18n } from '../i18n';
@@ -37,6 +37,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     setCartOpen,
     setSearchOpen,
     setConciergeOpen,
+    setCouponCode,
+    pushToast,
     toasts,
     dismissToast,
   } = useStore();
@@ -138,7 +140,32 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Slim dismissible announcement & utility bar (<= 36px, non-sticky) */}
       {!isConsole && cms.announcementEnabled && !bannerDismissed && (
         <div className="bg-[#060708] text-[#D8DCE3] text-xs h-9 px-4 md:px-8 flex items-center justify-between gap-4 border-b border-white/10">
-          <p className="truncate">{locale === 'fa' ? cms.announcementFa : cms.announcementEn}</p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <p className="truncate">{locale === 'fa' ? cms.announcementFa : cms.announcementEn}</p>
+            {cms.announcementCode && (
+              <button
+                type="button"
+                onClick={() => {
+                  const code = cms.announcementCode?.trim().toUpperCase() ?? '';
+                  if (!code) return;
+                  void navigator.clipboard?.writeText(code).catch(() => undefined);
+                  void setCouponCode(code);
+                  pushToast({
+                    tone: 'ok',
+                    message: t(
+                      `Code ${code} copied & applied to your bag.`,
+                      `کد ${code} کپی و روی سبد خرید شما اعمال شد.`,
+                    ),
+                  });
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 border border-white/25 hover:border-[#C8102E] hover:bg-[#C8102E] text-white font-mono-num text-[11px] shrink-0 transition-colors cursor-pointer"
+                title={t('Copy and apply promo code', 'کپی و اعمال کد تخفیف')}
+              >
+                <span>{cms.announcementCode}</span>
+                <Copy className="w-3 h-3" />
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-4 shrink-0">
             <button
               type="button"

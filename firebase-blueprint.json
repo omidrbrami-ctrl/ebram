@@ -313,7 +313,11 @@
         "usedCount": { "type": "integer" },
         "noStacking": { "type": "boolean" },
         "active": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["private", "public"] },
+        "allowedEmail": { "type": "string", "maxLength": 254 },
+        "startsAt": { "type": "string", "maxLength": 64 },
         "expiresAt": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 240 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "type", "value", "minSubtotalCents", "noStacking", "active", "updatedAt"]

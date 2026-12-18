@@ -101,12 +101,14 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
   useEffect(() => {
     if (!product) return;
+    let active = true;
     void (async () => {
       try {
         const [rSnap, qSnap] = await Promise.all([
           getDocs(query(collection(db, 'reviews'), where('productId', '==', product.id), limit(30))),
           getDocs(query(collection(db, 'questions'), where('productId', '==', product.id), limit(30))),
         ]);
+        if (!active) return;
         setReviews(
           rSnap.docs
             .map((d) => ({ id: d.id, ...(d.data() as Omit<Review, 'id'>) }))
@@ -116,10 +118,14 @@ export function ProductDetailPage({ slug }: { slug: string }) {
           qSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProductQuestion, 'id'>) })),
         );
       } catch {
+        if (!active) return;
         setReviews([]);
         setQuestions([]);
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [product?.id]);
 
   const avgRating = useMemo(() => {
@@ -277,7 +283,14 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
   const submitReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !user.emailVerified) return;
+    if (!user) return;
+    if (!user.emailVerified) {
+      pushToast({
+        tone: 'danger',
+        message: t('Please verify your email address before posting a review.', 'لطفاً پیش از ثبت دیدگاه، ایمیل حساب خود را تأیید کنید.'),
+      });
+      return;
+    }
     if (revTitle.trim().length < 2 || revBody.trim().length < 5) return;
     setSubmitting(true);
     try {
@@ -322,7 +335,14 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
   const submitQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !user.emailVerified || qaInput.trim().length < 4) return;
+    if (!user || qaInput.trim().length < 4) return;
+    if (!user.emailVerified) {
+      pushToast({
+        tone: 'danger',
+        message: t('Please verify your email address before posting a question.', 'لطفاً پیش از ارسال پرسش، ایمیل حساب خود را تأیید کنید.'),
+      });
+      return;
+    }
     setSubmitting(true);
     try {
       const payload = {
@@ -486,7 +506,11 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                   className="inline-flex items-center gap-1 text-[#141517] font-mono-num"
                 >
                   <Star className="w-3.5 h-3.5 fill-current" />
-                  {avgRating.toFixed(1)} ({num(reviews.length)})
+                  {new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  }).format(avgRating)}{' '}
+                  ({num(reviews.length)})
                 </button>
               )}
             </div>
@@ -585,7 +609,13 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                         <label htmlFor="fit-foot-cm" className="text-[#55585E]">
                           {t('Heel-to-toe foot length', 'طول کف پا (پاشنه تا پنجه)')}
                         </label>
-                        <span className="font-mono-num font-medium text-[#111214]">{footCm.toFixed(1)} cm</span>
+                        <span className="font-mono-num font-medium text-[#111214]">
+                          {new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', {
+                            minimumFractionDigits: 1,
+                            maximumFractionDigits: 1,
+                          }).format(footCm)}{' '}
+                          cm
+                        </span>
                       </div>
                       <input
                         id="fit-foot-cm"
@@ -931,24 +961,34 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                     + {money(bundlePartnerVariant.priceCents)}
                   </p>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleAdd();
-                    addToCart(
-                      {
-                        productId: bundlePartner.id,
-                        variantId: bundlePartnerVariant.id,
-                        sku: bundlePartnerVariant.sku,
-                        quantity: 1,
-                      },
-                      false,
-                    );
-                  }}
-                  className="px-3.5 py-2 text-xs border border-[#141517] text-[#141517] hover:bg-[#141517] hover:text-white transition-colors whitespace-nowrap"
-                >
-                  {t('Add both', 'افزودن هر دو')}
-                </button>
+                {(() => {
+                  const partnerStock =
+                    inventoryBySku[bundlePartnerVariant.sku]?.availableStock ??
+                    bundlePartnerVariant.defaultStock;
+                  const canAddBoth = stock > 0 && partnerStock > 0;
+                  return (
+                    <button
+                      type="button"
+                      disabled={!canAddBoth}
+                      onClick={() => {
+                        if (!canAddBoth) return;
+                        handleAdd();
+                        addToCart(
+                          {
+                            productId: bundlePartner.id,
+                            variantId: bundlePartnerVariant.id,
+                            sku: bundlePartnerVariant.sku,
+                            quantity: 1,
+                          },
+                          false,
+                        );
+                      }}
+                      className="px-3.5 py-2 text-xs border border-[#141517] text-[#141517] hover:bg-[#141517] hover:text-white disabled:border-[#C9CBC6] disabled:text-[#9A9DA2] disabled:hover:bg-transparent transition-colors whitespace-nowrap"
+                    >
+                      {canAddBoth ? t('Add both', 'افزودن هر دو') : t('Sold out', 'ناموجود')}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           )}

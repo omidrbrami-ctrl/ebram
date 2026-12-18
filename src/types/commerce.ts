@@ -282,7 +282,11 @@ export interface Coupon {
   usedCount?: number;
   noStacking: boolean;
   active: boolean;
+  visibility?: 'private' | 'public';
+  allowedEmail?: string;
+  startsAt?: string;
   expiresAt?: string;
+  note?: string;
 }
 
 export interface Campaign {
@@ -401,6 +405,7 @@ export interface CmsHomepageData {
   announcementEnabled: boolean;
   announcementEn: string;
   announcementFa: string;
+  announcementCode?: string;
   heroTitleEn: string;
   heroTitleFa: string;
   heroSubtitleEn: string;

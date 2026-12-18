@@ -14,6 +14,7 @@ export function CartDrawer() {
     setCartOpen,
     quote,
     products,
+    inventoryBySku,
     updateCartQty,
     removeFromCart,
     saveItemForLater,
@@ -49,11 +50,17 @@ export function CartDrawer() {
       : 1;
 
   const inCartIds = new Set(quote.lines.map((l) => l.productId));
+  const hasStock = (p: (typeof products)[number]) =>
+    p.variants.some((v) => (inventoryBySku[v.sku]?.availableStock ?? v.defaultStock) > 0);
   const crossSell =
-    products.find((p) => p.id === 'ars-a01-sneaker-care-kit' && !inCartIds.has(p.id) && p.variants.length > 0) ??
-    products.find((p) => p.category === 'accessories' && !inCartIds.has(p.id) && p.variants.length > 0) ??
-    products.find((p) => p.id === 'ars-s02-tapered-trouser' && !inCartIds.has(p.id) && p.variants.length > 0) ??
-    products.find((p) => !inCartIds.has(p.id) && p.basePriceCents <= 25000 && p.variants.length > 0);
+    products.find((p) => p.id === 'ars-a01-sneaker-care-kit' && !inCartIds.has(p.id) && hasStock(p)) ??
+    products.find((p) => p.category === 'accessories' && !inCartIds.has(p.id) && hasStock(p)) ??
+    products.find((p) => p.id === 'ars-s02-tapered-trouser' && !inCartIds.has(p.id) && hasStock(p)) ??
+    products.find((p) => !inCartIds.has(p.id) && p.basePriceCents <= 25000 && hasStock(p));
+  const crossSellVariant = crossSell
+    ? crossSell.variants.find((v) => (inventoryBySku[v.sku]?.availableStock ?? v.defaultStock) > 0) ??
+      null
+    : null;
   const totalCount = quote.lines.reduce((s, l) => s + l.quantity, 0);
 
   return (
@@ -277,23 +284,25 @@ export function CartDrawer() {
                       </button>
                       <p className="text-xs font-mono-num text-[#55585E]">{money(crossSell.basePriceCents)}</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        addToCart(
-                          {
-                            productId: crossSell.id,
-                            variantId: crossSell.variants[0].id,
-                            sku: crossSell.variants[0].sku,
-                            quantity: 1,
-                          },
-                          false,
-                        )
-                      }
-                      className="px-3 py-1.5 text-xs border border-[#111214] text-[#111214] hover:bg-[#111214] hover:text-white transition-colors whitespace-nowrap"
-                    >
-                      {t('Add', 'افزودن')}
-                    </button>
+                    {crossSellVariant && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          addToCart(
+                            {
+                              productId: crossSell.id,
+                              variantId: crossSellVariant.id,
+                              sku: crossSellVariant.sku,
+                              quantity: 1,
+                            },
+                            false,
+                          )
+                        }
+                        className="px-3 py-1.5 text-xs border border-[#111214] text-[#111214] hover:bg-[#111214] hover:text-white transition-colors whitespace-nowrap"
+                      >
+                        {t('Add', 'افزودن')}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

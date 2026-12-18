@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Phone } from 'lucide-react';
 import {
-  addDoc,
   collection,
   doc,
   getDocs,
   limit,
   query,
   serverTimestamp,
-  updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { OperationType, db, formatFriendlyFirestoreError, logFirestoreError } from '../firebase/config';
@@ -17,7 +16,7 @@ import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { SeoHead } from '../components/SeoHead';
 import { CREATOR_INFO } from '../shared/catalog';
-import { formatStatusLabel } from '../shared/commerce';
+import { formatStatusLabel, formatTopicCategoryLabel } from '../shared/commerce';
 import type { SupportTicket, TicketMessage } from '../types/commerce';
 
 export function SupportPage() {
@@ -54,17 +53,22 @@ export function SupportPage() {
       setReplyBody('');
       return;
     }
+    let active = true;
     void (async () => {
       try {
         const snap = await getDocs(
           query(collection(db, 'supportTickets'), where('userId', '==', user.uid), limit(30)),
         );
+        if (!active) return;
         const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }));
         setTickets(list);
       } catch {
-        setTickets([]);
+        if (active) setTickets([]);
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [user?.uid]);
 
   useEffect(() => {
@@ -72,6 +76,7 @@ export function SupportPage() {
       setMessages([]);
       return;
     }
+    let active = true;
     void (async () => {
       try {
         const snap = await getDocs(
@@ -81,6 +86,7 @@ export function SupportPage() {
             limit(100),
           ),
         );
+        if (!active) return;
         const toMs = (val: unknown): number => {
           if (!val) return 0;
           if (val instanceof Date) return val.getTime();
@@ -96,9 +102,12 @@ export function SupportPage() {
             .sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt)),
         );
       } catch {
-        setMessages([]);
+        if (active) setMessages([]);
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [selectedId, user?.uid]);
 
   const createTicket = async (e: React.FormEvent) => {
@@ -118,7 +127,8 @@ export function SupportPage() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      const tRef = await addDoc(collection(db, 'supportTickets'), ticketPayload);
+      const tRef = doc(collection(db, 'supportTickets'));
+      const mRef = doc(collection(db, 'supportTickets', tRef.id, 'messages'));
       const msgPayload = {
         senderUid: user.uid,
         senderName: (user.displayName || 'Customer').slice(0, 120),
@@ -127,10 +137,13 @@ export function SupportPage() {
         isInternal: false,
         createdAt: serverTimestamp(),
       };
-      await addDoc(collection(db, 'supportTickets', tRef.id, 'messages'), msgPayload);
+      const batch = writeBatch(db);
+      batch.set(tRef, ticketPayload);
+      batch.set(mRef, msgPayload);
+      await batch.commit();
       setTickets((prev) => [{ ...ticketPayload, id: tRef.id, createdAt: new Date() }, ...prev]);
       setSelectedId(tRef.id);
-      setMessages([{ ...msgPayload, id: `tmp-${Date.now()}`, createdAt: new Date() }]);
+      setMessages([{ ...msgPayload, id: mRef.id, createdAt: new Date() }]);
       setSubject('');
       setOrderNumber('');
       setInitialMessage('');
@@ -155,12 +168,18 @@ export function SupportPage() {
         isInternal: false,
         createdAt: serverTimestamp(),
       };
-      const ref = await addDoc(collection(db, 'supportTickets', selectedId, 'messages'), payload);
-      await updateDoc(doc(db, 'supportTickets', selectedId), {
+      const msgRef = doc(collection(db, 'supportTickets', selectedId, 'messages'));
+      const batch = writeBatch(db);
+      batch.set(msgRef, payload);
+      batch.update(doc(db, 'supportTickets', selectedId), {
         status: 'open',
         updatedAt: serverTimestamp(),
       });
-      setMessages((prev) => [...prev, { ...payload, id: ref.id, createdAt: new Date() }]);
+      await batch.commit();
+      setMessages((prev) => [...prev, { ...payload, id: msgRef.id, createdAt: new Date() }]);
+      setTickets((prev) =>
+        prev.map((tk) => (tk.id === selectedId ? { ...tk, status: 'open' } : tk)),
+      );
       setReplyBody('');
     } catch (err) {
       logFirestoreError(err, OperationType.CREATE, `supportTickets/${selectedId}/messages`);
@@ -282,18 +301,14 @@ export function SupportPage() {
                 <input required minLength={3} placeholder={t('Subject', 'موضوع')} value={subject} onChange={(e) => setSubject(e.target.value)} className="w-full px-3 py-2 border border-[#C9CBC6]" />
                 <div className="grid grid-cols-2 gap-3">
                   <select value={category} onChange={(e) => setCategory(e.target.value as SupportTicket['category'])} className="px-3 py-2 border border-[#C9CBC6] bg-white">
-                    <option value="order">{t('Order', 'سفارش')}</option>
-                    <option value="shipping">{t('Shipping', 'ارسال')}</option>
-                    <option value="returns">{t('Returns', 'مرجوعی')}</option>
-                    <option value="product">{t('Product', 'محصول')}</option>
-                    <option value="billing">{t('Billing', 'مالی')}</option>
-                    <option value="other">{t('Other', 'سایر')}</option>
+                    {(['order', 'shipping', 'returns', 'product', 'billing', 'vendor', 'other'] as const).map((cat) => (
+                      <option key={cat} value={cat}>{formatTopicCategoryLabel(cat, locale)}</option>
+                    ))}
                   </select>
                   <select value={priority} onChange={(e) => setPriority(e.target.value as SupportTicket['priority'])} className="px-3 py-2 border border-[#C9CBC6] bg-white">
-                    <option value="low">{t('Low', 'کم')}</option>
-                    <option value="normal">{t('Normal', 'عادی')}</option>
-                    <option value="high">{t('High', 'زیاد')}</option>
-                    <option value="urgent">{t('Urgent', 'فوری')}</option>
+                    {(['low', 'normal', 'high', 'urgent'] as const).map((prio) => (
+                      <option key={prio} value={prio}>{formatStatusLabel(prio, locale)}</option>
+                    ))}
                   </select>
                 </div>
                 <input placeholder={t('Order number (optional)', 'شماره سفارش (اختیاری)')} value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} className="w-full px-3 py-2 border border-[#C9CBC6]" />

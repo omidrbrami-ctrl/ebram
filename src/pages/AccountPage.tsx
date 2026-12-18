@@ -11,6 +11,7 @@ import {
   serverTimestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { OperationType, db, formatFriendlyFirestoreError, logFirestoreError } from '../firebase/config';
@@ -182,10 +183,23 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
         isDefault: addresses.length === 0 || Boolean(newAddr.isDefault),
         updatedAt: serverTimestamp(),
       };
-      const ref = await addDoc(collection(db, 'users', user.uid, 'addresses'), payload);
+      const batch = writeBatch(db);
+      const addrRef = doc(collection(db, 'users', user.uid, 'addresses'));
+      batch.set(addrRef, payload);
+      if (payload.isDefault) {
+        for (const existing of addresses) {
+          if (existing.id && existing.isDefault) {
+            batch.update(doc(db, 'users', user.uid, 'addresses', existing.id), {
+              isDefault: false,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+      await batch.commit();
       setAddresses((prev) => [
         ...(payload.isDefault ? prev.map((a) => ({ ...a, isDefault: false })) : prev),
-        { ...payload, id: ref.id },
+        { ...payload, id: addrRef.id },
       ]);
       setNewAddr({ label: 'Home', fullName: '', phone: '', line1: '', city: '', postalCode: '', country: 'IR', isDefault: false });
       pushToast({ tone: 'ok', message: t('Address saved.', 'نشانی ذخیره شد.') });
@@ -207,12 +221,15 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
 
   const submitOrderAction = async (order: Order, nextStatus: 'cancel_requested' | 'return_requested') => {
     try {
+      const reasonClean = (returnReason.trim() || 'Requested by customer').slice(0, 500);
       await updateDoc(doc(db, 'orders', order.id), {
         status: nextStatus,
-        returnReason: (returnReason.trim() || 'Requested by customer').slice(0, 500),
+        returnReason: reasonClean,
         updatedAt: serverTimestamp(),
       });
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: nextStatus } : o)));
+      setOrders((prev) =>
+        prev.map((o) => (o.id === order.id ? { ...o, status: nextStatus, returnReason: reasonClean } : o)),
+      );
       setReturnOrderId(null);
       setReturnReason('');
       pushToast({ tone: 'ok', message: t('Request submitted for review.', 'درخواست شما برای بررسی ثبت شد.') });
@@ -517,12 +534,14 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                   <input required placeholder={t('Full name', 'نام گیرنده')} value={newAddr.fullName} onChange={(e) => setNewAddr({ ...newAddr, fullName: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
                   <input required minLength={4} maxLength={32} dir="ltr" placeholder={t('Phone', 'تلفن')} value={newAddr.phone} onChange={(e) => setNewAddr({ ...newAddr, phone: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
                   <select value={newAddr.country} onChange={(e) => setNewAddr({ ...newAddr, country: e.target.value })} className="px-3 py-2 border border-[#C9CBC6] bg-white">
-                    <option value="IR">IR</option>
-                    <option value="US">US</option>
-                    <option value="AE">AE</option>
-                    <option value="DE">DE</option>
-                    <option value="GB">GB</option>
-                    <option value="FR">FR</option>
+                    <option value="IR">{t('Iran (IR)', 'ایران')}</option>
+                    <option value="US">{t('United States (US)', 'ایالات متحده')}</option>
+                    <option value="AE">{t('UAE (AE)', 'امارات')}</option>
+                    <option value="DE">{t('Germany (DE)', 'آلمان')}</option>
+                    <option value="GB">{t('United Kingdom (GB)', 'بریتانیا')}</option>
+                    <option value="FR">{t('France (FR)', 'فرانسه')}</option>
+                    <option value="CA">{t('Canada (CA)', 'کانادا')}</option>
+                    <option value="JP">{t('Japan (JP)', 'ژاپن')}</option>
                   </select>
                   <input required minLength={2} maxLength={200} placeholder={t('Street address', 'نشانی')} value={newAddr.line1} onChange={(e) => setNewAddr({ ...newAddr, line1: e.target.value })} className="sm:col-span-2 px-3 py-2 border border-[#C9CBC6]" />
                   <input required minLength={1} maxLength={100} placeholder={t('City', 'شهر')} value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />

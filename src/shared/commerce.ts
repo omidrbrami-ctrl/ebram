@@ -18,6 +18,18 @@ import {
   TAX_RATES_BY_COUNTRY,
 } from './catalog.ts';
 
+function parseCouponBoundaryMs(raw: string | undefined, edge: 'start' | 'end'): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const ms = new Date(edge === 'start' ? `${trimmed}T00:00:00.000Z` : `${trimmed}T23:59:59.999Z`).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  }
+  const ms = new Date(trimmed).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
 /**
  * Pure deterministic commerce pricing engine.
  * All intermediate calculations use integer USD cents to avoid floating-point drift.
@@ -28,6 +40,8 @@ export function calculateCartQuote(params: {
   inventoryBySku?: Record<string, InventoryRecord>;
   coupon?: Coupon | null;
   couponCodeAttempted?: string;
+  customerEmail?: string | null;
+  nowMs?: number;
   country?: string;
   shippingMethod?: ShippingMethod;
   giftWrap?: boolean;
@@ -39,6 +53,8 @@ export function calculateCartQuote(params: {
     inventoryBySku = {},
     coupon = null,
     couponCodeAttempted,
+    customerEmail = null,
+    nowMs = Date.now(),
     country = 'US',
     shippingMethod = 'standard',
     giftWrap = false,
@@ -51,6 +67,7 @@ export function calculateCartQuote(params: {
   }
 
   const lines: QuoteLineResult[] = [];
+  const cumulativeQtyBySku = new Map<string, number>();
   let subtotalCents = 0;
   let totalUnits = 0;
   let hasOutOfStock = false;
@@ -67,7 +84,9 @@ export function calculateCartQuote(params: {
 
     const inv = inventoryBySku[variant.sku];
     const availableStock = inv ? Math.max(0, inv.availableStock) : Math.max(0, variant.defaultStock);
-    const inStock = availableStock >= qty;
+    const totalSkuQty = (cumulativeQtyBySku.get(variant.sku) ?? 0) + qty;
+    cumulativeQtyBySku.set(variant.sku, totalSkuQty);
+    const inStock = availableStock >= totalSkuQty;
     if (!inStock) hasOutOfStock = true;
 
     const isSub = Boolean(raw.isSubscription && product.subscriptionEligible);
@@ -115,14 +134,25 @@ export function calculateCartQuote(params: {
 
   const trimmedCode = (couponCodeAttempted ?? '').trim().toUpperCase();
   if (trimmedCode) {
+    const startMs = parseCouponBoundaryMs(coupon?.startsAt, 'start');
+    const expiryMs = parseCouponBoundaryMs(coupon?.expiresAt, 'end');
+    const restrictedEmail = coupon?.allowedEmail?.trim().toLowerCase() ?? '';
+    const buyerEmail = (customerEmail ?? '').trim().toLowerCase();
+
     if (!coupon || coupon.code.toUpperCase() !== trimmedCode) {
       couponError = 'Coupon code not found.';
     } else if (!coupon.active) {
       couponError = 'This coupon is currently inactive.';
-    } else if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < Date.now()) {
+    } else if (startMs !== null && startMs > nowMs) {
+      couponError = 'This coupon is not active yet.';
+    } else if (expiryMs !== null && expiryMs < nowMs) {
       couponError = 'This coupon has expired.';
     } else if (coupon.maxUses && coupon.maxUses > 0 && (coupon.usedCount ?? 0) >= coupon.maxUses) {
       couponError = 'This coupon has reached its redemption limit.';
+    } else if (restrictedEmail && (!buyerEmail || buyerEmail !== restrictedEmail)) {
+      couponError = buyerEmail
+        ? 'This private coupon is assigned to a different email address.'
+        : 'Sign in with the eligible email address to use this private coupon.';
     } else if (subtotalCents < coupon.minSubtotalCents) {
       couponError = `Minimum subtotal of $${(coupon.minSubtotalCents / 100).toFixed(0)} required.`;
     } else {
@@ -399,7 +429,10 @@ export function generateOrderNumber(): string {
 }
 
 export function sanitizeId(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
+  return raw
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 120);
 }
 
 const STATUS_LABELS: Record<string, { en: string; fa: string }> = {
@@ -427,19 +460,69 @@ const STATUS_LABELS: Record<string, { en: string; fa: string }> = {
   waiting_customer: { en: 'Waiting on You', fa: 'در انتظار پاسخ شما' },
   resolved: { en: 'Resolved', fa: 'حل شده' },
   closed: { en: 'Closed', fa: 'بسته شده' },
-  // Vendor / Application statuses
+  // Vendor / Application / Allocation statuses
   pending: { en: 'Pending Review', fa: 'در انتظار بررسی' },
   approved: { en: 'Approved', fa: 'تأیید شده' },
   rejected: { en: 'Rejected', fa: 'رد شده' },
   allocated: { en: 'Allocated', fa: 'تخصیص یافته' },
+  settled: { en: 'Settled', fa: 'تسویه شده' },
+  // Purchase order statuses
+  draft: { en: 'Draft', fa: 'پیش‌نویس' },
+  ordered: { en: 'Ordered', fa: 'سفارش داده شده' },
+  received: { en: 'Received', fa: 'دریافت شده' },
+  // Stock movement types
+  adjustment: { en: 'Adjustment', fa: 'اصلاح موجودی' },
+  transfer: { en: 'Transfer', fa: 'انتقال انبار' },
+  receive: { en: 'Receive', fa: 'دریافت کالا' },
+  reserve: { en: 'Reserve', fa: 'رزرو سفارش' },
+  release: { en: 'Release', fa: 'آزادسازی رزرو' },
+  fulfill: { en: 'Fulfill', fa: 'خروج سفارش' },
+  // Ticket priorities
+  low: { en: 'Low', fa: 'کم' },
+  normal: { en: 'Normal', fa: 'عادی' },
+  high: { en: 'High', fa: 'بالا' },
+  urgent: { en: 'Urgent', fa: 'فوری' },
+  // Message sender roles
+  staff: { en: 'Staff', fa: 'پشتیبانی' },
+  customer: { en: 'Customer', fa: 'مشتری' },
   // Subscription statuses
   active: { en: 'Active', fa: 'فعال' },
   paused: { en: 'Paused', fa: 'متوقف شده' },
+};
+
+const PAYMENT_METHOD_LABELS: Record<string, { en: string; fa: string }> = {
+  card_test: { en: 'Credit / Debit Card (Test Mode)', fa: 'کارت بانکی بین‌المللی (آزمایشی)' },
+  zarinpal_test: { en: 'Zarinpal Gateway IRR (Test Mode)', fa: 'درگاه زرین‌پال ریالی (آزمایشی)' },
+  bank_transfer: { en: 'Direct Bank Transfer', fa: 'انتقال بانکی مستقیم' },
+  cod: { en: 'Cash on Delivery', fa: 'پرداخت در محل' },
+  wallet_pending: { en: 'Digital Wallet (Pending)', fa: 'کیف پول دیجیتال (غیرفعال)' },
+};
+
+const CATEGORY_TOPIC_LABELS: Record<string, { en: string; fa: string }> = {
+  order: { en: 'Order', fa: 'سفارش' },
+  shipping: { en: 'Shipping', fa: 'ارسال' },
+  returns: { en: 'Returns', fa: 'مرجوعی' },
+  product: { en: 'Product', fa: 'محصول' },
+  billing: { en: 'Billing', fa: 'پرداخت و صورتحساب' },
+  vendor: { en: 'Vendor', fa: 'فروشندگان' },
+  other: { en: 'Other', fa: 'سایر' },
 };
 
 export function formatStatusLabel(status: string, locale: Locale): string {
   const entry = STATUS_LABELS[status];
   if (entry) return locale === 'fa' ? entry.fa : entry.en;
   return status.replace(/_/g, ' ');
+}
+
+export function formatPaymentMethodLabel(method: string, locale: Locale): string {
+  const entry = PAYMENT_METHOD_LABELS[method];
+  if (entry) return locale === 'fa' ? entry.fa : entry.en;
+  return method.replace(/_/g, ' ');
+}
+
+export function formatTopicCategoryLabel(category: string, locale: Locale): string {
+  const entry = CATEGORY_TOPIC_LABELS[category];
+  if (entry) return locale === 'fa' ? entry.fa : entry.en;
+  return category.replace(/_/g, ' ');
 }
 

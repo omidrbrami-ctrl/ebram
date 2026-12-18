@@ -328,7 +328,15 @@ export function CartPage() {
               <dd className="font-mono-num">{quote.shippingCents === 0 ? t('Free', 'رایگان') : money(quote.shippingCents)}</dd>
             </div>
             <div className="flex justify-between text-[#585B60]">
-              <dt>{t(`Tax (${(quote.taxRate * 100).toFixed(1)}%)`, `مالیات (${(quote.taxRate * 100).toFixed(1)}٪)`)}</dt>
+              <dt>
+                {(() => {
+                  const pct = new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  }).format(quote.taxRate * 100);
+                  return t(`Tax (${pct}%)`, `مالیات (${pct}٪)`);
+                })()}
+              </dt>
               <dd className="font-mono-num">{money(quote.taxCents)}</dd>
             </div>
             <div className="flex justify-between font-medium text-base text-[#141517] pt-3 border-t border-[#E2E3E0]">

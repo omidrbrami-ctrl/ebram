@@ -47,15 +47,15 @@ import {
   limit,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, formatFriendlyFirestoreError } from '../firebase/config';
 import { AuthErrorNotice, useAuth } from '../firebase/auth';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
-import { STAFF_ROLE_LABELS } from '../shared/catalog';
-import { sanitizeId } from '../shared/commerce';
+import { CATEGORIES, STAFF_ROLE_LABELS } from '../shared/catalog';
+import { formatStatusLabel, sanitizeId } from '../shared/commerce';
 import { SeoHead } from '../components/SeoHead';
 import {
   EASE_OUT_EXPO,
@@ -337,7 +337,15 @@ export function AdminConsolePage() {
 
   useEscapeKey(cmdOpen, () => setCmdOpen(false));
   useEscapeKey(sidebarOpen, () => setSidebarOpen(false));
-  useBodyScrollLock(cmdOpen || sidebarOpen);
+  useEscapeKey(Boolean(selectedOrderId), () => setSelectedOrderId(null));
+  useEscapeKey(Boolean(custTarget), () => setCustTarget(null));
+  useBodyScrollLock(cmdOpen || sidebarOpen || Boolean(selectedOrderId) || Boolean(custTarget));
+
+  const catalogProductCount = allProducts.length;
+  const catalogSkuCount = useMemo(
+    () => allProducts.reduce((sum, p) => sum + p.variants.length, 0),
+    [allProducts],
+  );
 
   const exportOrdersCsv = useCallback(() => {
     downloadCsv('arsenal-orders.csv', [
@@ -396,11 +404,12 @@ export function AdminConsolePage() {
         color: statusColors[status] ?? '#55585E',
       }));
 
-    // Revenue by day
+    // Revenue by day (skip orders without valid timestamps to prevent malformed axis labels)
     const dayMap = new Map<string, number>();
     for (const o of nonCancelled) {
       const d = toDate(o.createdAt);
-      const key = d ? d.toISOString().slice(0, 10) : 'unknown';
+      if (!d) continue;
+      const key = d.toISOString().slice(0, 10);
       dayMap.set(key, (dayMap.get(key) ?? 0) + o.totalCents / 100);
     }
     const revenueByDay = Array.from(dayMap.entries())
@@ -418,10 +427,23 @@ export function AdminConsolePage() {
         catMap.set(cat, (catMap.get(cat) ?? 0) + (item.lineTotalCents || 0) / 100);
       }
     }
-    const revenueByCategory = Array.from(catMap.entries()).map(([category, usd]) => ({
-      category,
-      usd: Number(usd.toFixed(2)),
-    }));
+    const revenueByCategory = Array.from(catMap.entries()).map(([category, usd]) => {
+      const catMeta = CATEGORIES.find((c) => c.id === category);
+      const label = catMeta
+        ? locale === 'fa'
+          ? catMeta.labelFa
+          : catMeta.labelEn
+        : category === 'other'
+        ? locale === 'fa'
+          ? 'سایر'
+          : 'Other'
+        : category;
+      return {
+        category,
+        label,
+        usd: Number(usd.toFixed(2)),
+      };
+    });
 
     return {
       orderCount: inRange.length,
@@ -437,7 +459,7 @@ export function AdminConsolePage() {
       revenueByDay,
       revenueByCategory,
     };
-  }, [orders, rangeDays, tickets, inventory, applications, allProducts]);
+  }, [orders, rangeDays, tickets, inventory, applications, allProducts, locale]);
 
   // -------------------- Orders filtering --------------------
   const filteredOrders = useMemo(() => {
@@ -455,7 +477,8 @@ export function AdminConsolePage() {
 
   const pageSize = 10;
   const totalOrderPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
-  const pagedOrders = filteredOrders.slice((orderPage - 1) * pageSize, orderPage * pageSize);
+  const safeOrderPage = Math.min(orderPage, totalOrderPages);
+  const pagedOrders = filteredOrders.slice((safeOrderPage - 1) * pageSize, safeOrderPage * pageSize);
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) ?? null;
 
   const handleUpdateOrder = async (
@@ -513,7 +536,8 @@ export function AdminConsolePage() {
     if (!isAdmin) return;
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'vendorApplications', app.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'vendorApplications', app.id), {
         status: decision,
         updatedAt: serverTimestamp(),
       });
@@ -521,7 +545,7 @@ export function AdminConsolePage() {
         const vendorId = sanitizeId(app.studioName.toLowerCase().replace(/\s+/g, '-')) || `vendor-${app.id.slice(0, 8)}`;
         const commission = Math.max(0, Math.min(60, Number(commissionDrafts[app.id] ?? 12)));
         const country = (app.country || 'US').trim().toUpperCase().slice(0, 2);
-        await setDoc(doc(db, 'vendors', vendorId), {
+        batch.set(doc(db, 'vendors', vendorId), {
           id: vendorId,
           ownerUid: app.applicantUid,
           nameEn: app.studioName.slice(0, 120),
@@ -534,6 +558,7 @@ export function AdminConsolePage() {
           updatedAt: serverTimestamp(),
         });
       }
+      await batch.commit();
       await addAuditLog(`vendor_app.${decision}`, 'vendorApplication', app.id, `${decision} application for ${app.studioName}`);
       await refreshAll();
       notify(
@@ -947,8 +972,8 @@ export function AdminConsolePage() {
                 <div className="bg-white border border-[#C8102E] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <span>
                     {t(
-                      'Arsenal catalog is serving from baseline files. Initialize Firestore once to sync all 32 apparel & footwear SKUs and enable live edits.',
-                      'کاتالوگ آرسنال از فایل پایه نمایش داده می‌شود. برای همگام‌سازی ۳۲ کد موجودی و فعال‌سازی ویرایش زنده، پایگاه داده را یک‌بار راه‌اندازی کنید.',
+                      `Arsenal catalog is serving from baseline files. Initialize Firestore once to sync all ${catalogProductCount} products (${catalogSkuCount} apparel & footwear SKUs) and enable live edits.`,
+                      `کاتالوگ آرسنال از فایل پایه نمایش داده می‌شود. برای همگام‌سازی ${num(catalogProductCount)} محصول (${num(catalogSkuCount)} کد موجودی) و فعال‌سازی ویرایش زنده، پایگاه داده را یک‌بار راه‌اندازی کنید.`,
                     )}
                   </span>
                   <button
@@ -1148,7 +1173,7 @@ export function AdminConsolePage() {
                                   style={{ backgroundColor: entry.color }}
                                 />
                                 <span className="truncate text-[#55585E]">
-                                  {entry.status.replace(/_/g, ' ')}
+                                  {formatStatusLabel(entry.status, locale)}
                                 </span>
                               </span>
                               <span className="font-mono-num font-medium text-[#111214]">
@@ -1179,7 +1204,7 @@ export function AdminConsolePage() {
                     <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                       <BarChart data={analytics.revenueByCategory}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#E8E8E4" vertical={false} />
-                        <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#55585E' }} axisLine={false} tickLine={false} />
+                        <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#55585E' }} axisLine={false} tickLine={false} />
                         <YAxis tick={{ fontSize: 11, fill: '#55585E' }} axisLine={false} tickLine={false} />
                         <Tooltip {...tooltipStyle} />
                         <Bar dataKey="usd" radius={[2, 2, 0, 0]} maxBarSize={64}>
@@ -1226,7 +1251,9 @@ export function AdminConsolePage() {
                   className="px-3 py-2 border border-[#E2E3E0] bg-white"
                 >
                   <option value="all">{t('All statuses', 'همه وضعیت‌ها')}</option>
-                  {ORDER_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {ORDER_STATUSES.map((s) => (
+                    <option key={s} value={s}>{formatStatusLabel(s, locale)}</option>
+                  ))}
                 </select>
               </div>
 
@@ -1254,8 +1281,8 @@ export function AdminConsolePage() {
                           <p className="text-[11px] text-[#787C82]">{o.customerEmail}</p>
                         </td>
                         <td className="py-3 px-4 text-[#787C82] whitespace-nowrap">{formatDate(o.createdAt)}</td>
-                        <td className="py-3 px-4 text-[#585B60]">{o.paymentStatus}</td>
-                        <td className="py-3 px-4 text-[#141517]">{o.status}</td>
+                        <td className="py-3 px-4 text-[#585B60]">{formatStatusLabel(o.paymentStatus, locale)}</td>
+                        <td className="py-3 px-4 text-[#141517]">{formatStatusLabel(o.status, locale)}</td>
                         <td className="py-3 px-4 text-end font-mono-num">{money(o.totalCents)}</td>
                         <td className="py-3 px-4 text-end">
                           <button
@@ -1280,9 +1307,9 @@ export function AdminConsolePage() {
 
               {totalOrderPages > 1 && (
                 <div className="flex items-center justify-end gap-2 text-xs">
-                  <button type="button" disabled={orderPage <= 1} onClick={() => setOrderPage((p) => p - 1)} className="px-3 py-1.5 border border-[#E2E3E0] disabled:opacity-40">{t('Prev', 'قبلی')}</button>
-                  <span className="font-mono-num text-[#585B60]">{num(orderPage)} / {num(totalOrderPages)}</span>
-                  <button type="button" disabled={orderPage >= totalOrderPages} onClick={() => setOrderPage((p) => p + 1)} className="px-3 py-1.5 border border-[#E2E3E0] disabled:opacity-40">{t('Next', 'بعدی')}</button>
+                  <button type="button" disabled={safeOrderPage <= 1} onClick={() => setOrderPage(Math.max(1, safeOrderPage - 1))} className="px-3 py-1.5 border border-[#E2E3E0] disabled:opacity-40">{t('Prev', 'قبلی')}</button>
+                  <span className="font-mono-num text-[#585B60]">{num(safeOrderPage)} / {num(totalOrderPages)}</span>
+                  <button type="button" disabled={safeOrderPage >= totalOrderPages} onClick={() => setOrderPage(Math.min(totalOrderPages, safeOrderPage + 1))} className="px-3 py-1.5 border border-[#E2E3E0] disabled:opacity-40">{t('Next', 'بعدی')}</button>
                 </div>
               )}
 
@@ -1296,7 +1323,7 @@ export function AdminConsolePage() {
                         <h2 className="text-base font-medium font-mono-num">{selectedOrder.orderNumber}</h2>
                         <p className="text-[#787C82]">{selectedOrder.customerName} · {selectedOrder.customerEmail}</p>
                       </div>
-                      <button type="button" onClick={() => setSelectedOrderId(null)}><X className="w-4 h-4" /></button>
+                      <button type="button" onClick={() => setSelectedOrderId(null)} aria-label={t('Close', 'بستن')}><X className="w-4 h-4" /></button>
                     </div>
 
                     {selectedOrder.isTestMode && (
@@ -1315,7 +1342,9 @@ export function AdminConsolePage() {
                             onChange={(e) => void handleUpdateOrder(selectedOrder, { status: e.target.value as OrderStatus })}
                             className="w-full px-3 py-2 border border-[#E2E3E0] bg-white"
                           >
-                            {ORDER_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                            {ORDER_STATUSES.map((s) => (
+                              <option key={s} value={s}>{formatStatusLabel(s, locale)}</option>
+                            ))}
                           </select>
                         </label>
                         <label className="space-y-1">
@@ -1326,7 +1355,9 @@ export function AdminConsolePage() {
                             onChange={(e) => void handleUpdateOrder(selectedOrder, { paymentStatus: e.target.value as PaymentStatus })}
                             className="w-full px-3 py-2 border border-[#E2E3E0] bg-white"
                           >
-                            {PAYMENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                            {PAYMENT_STATUSES.map((s) => (
+                              <option key={s} value={s}>{formatStatusLabel(s, locale)}</option>
+                            ))}
                           </select>
                         </label>
                         <div className="sm:col-span-2 flex gap-2">
@@ -1362,6 +1393,9 @@ export function AdminConsolePage() {
                       <div className="space-y-1 pt-2 font-mono-num">
                         <div className="flex justify-between text-[#585B60]"><span>{t('Subtotal', 'جمع جزء')}</span><span>{money(selectedOrder.subtotalCents)}</span></div>
                         <div className="flex justify-between text-[#585B60]"><span>{t('Discount', 'تخفیف')}</span><span>−{money(selectedOrder.discountCents)}</span></div>
+                        {(selectedOrder.giftWrapCents ?? 0) > 0 && (
+                          <div className="flex justify-between text-[#585B60]"><span>{t('Gift box', 'بسته‌بندی هدیه')}</span><span>{money(selectedOrder.giftWrapCents ?? 0)}</span></div>
+                        )}
                         <div className="flex justify-between text-[#585B60]"><span>{t('Shipping', 'ارسال')}</span><span>{money(selectedOrder.shippingCents)}</span></div>
                         <div className="flex justify-between text-[#585B60]"><span>{t('Tax', 'مالیات')}</span><span>{money(selectedOrder.taxCents)}</span></div>
                         <div className="flex justify-between font-medium text-[#141517] pt-1 border-t border-[#E2E3E0]"><span>{t('Total', 'جمع کل')}</span><span>{money(selectedOrder.totalCents)}</span></div>
@@ -1497,7 +1531,7 @@ export function AdminConsolePage() {
                         <p className="font-medium text-[#141517]">{app.studioName} · {app.country}</p>
                         <p className="text-[#585B60]">{app.applicantEmail}{app.categoryFocus ? ` · ${app.categoryFocus}` : ''}</p>
                         {app.notes && <p className="text-[#787C82]">{app.notes}</p>}
-                        <p className="text-[11px] capitalize text-[#787C82]">{app.status} · {formatDate(app.createdAt)}</p>
+                        <p className="text-[11px] text-[#787C82]">{formatStatusLabel(app.status, locale)} · {formatDate(app.createdAt)}</p>
                       </div>
                       {isAdmin && app.status === 'pending' && (
                         <div className="flex items-center gap-2">
@@ -1541,11 +1575,16 @@ export function AdminConsolePage() {
                       {vendorOrders.map((vo) => (
                         <tr key={vo.id}>
                           <td className="py-3 px-4 font-mono-num">{vo.orderNumber}</td>
-                          <td className="py-3 px-4">{vo.vendorId}</td>
+                          <td className="py-3 px-4">
+                            {(() => {
+                              const v = vendors.find((x) => x.id === vo.vendorId);
+                              return v ? (locale === 'fa' ? v.nameFa : v.nameEn) : vo.vendorId;
+                            })()}
+                          </td>
                           <td className="py-3 px-4 text-end font-mono-num">{money(vo.grossCents)}</td>
                           <td className="py-3 px-4 text-end font-mono-num text-[#585B60]">{money(vo.commissionCents)}</td>
                           <td className="py-3 px-4 text-end font-mono-num font-medium">{money(vo.netPayoutCents)}</td>
-                          <td className="py-3 px-4 capitalize">{vo.status}</td>
+                          <td className="py-3 px-4">{formatStatusLabel(vo.status, locale)}</td>
                           <td className="py-3 px-4 text-end">
                             {canManageOrders && vo.status !== 'settled' && vo.status !== 'cancelled' && (
                               <button type="button" disabled={busy} onClick={() => void handleSettleVendorOrder(vo)} className="underline underline-offset-2 text-[#135D3B]">
@@ -1592,6 +1631,8 @@ export function AdminConsolePage() {
               admins={admins}
               auditLogs={auditLogs}
               firestoreInitialized={firestoreInitialized}
+              catalogProductCount={catalogProductCount}
+              catalogSkuCount={catalogSkuCount}
               onInitializeCatalog={initializeCatalogInFirestore}
               onAudit={addAuditLog}
               onRefresh={loadConsoleData}
