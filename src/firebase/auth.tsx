@@ -143,18 +143,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const readyFallback = window.setTimeout(() => {
+      if (active) setAuthReady(true);
+    }, 5000);
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!active) return;
       setUser(fbUser);
       if (fbUser) {
         setAuthErrorState(null);
-        await loadUserRecords(fbUser);
+        if (fbUser.email === BOOTSTRAP_ADMIN_EMAIL && fbUser.emailVerified) {
+          setStaffRole('super_admin');
+        }
+        await Promise.race([
+          loadUserRecords(fbUser),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 4500)),
+        ]);
       } else {
         loadSeqRef.current += 1;
         setProfile(null);
         setStaffRole(null);
       }
-      if (active) setAuthReady(true);
+      if (active) {
+        window.clearTimeout(readyFallback);
+        setAuthReady(true);
+      }
     });
 
     if (isTopLevelWindow()) {
@@ -201,6 +214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
+      window.clearTimeout(readyFallback);
       unsub();
     };
   }, [loadUserRecords]);

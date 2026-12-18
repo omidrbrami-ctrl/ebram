@@ -38,6 +38,7 @@ export function SupportPage() {
   const [orderNumber, setOrderNumber] = useState('');
   const [initialMessage, setInitialMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
 
   const filteredFaqs = cms.faqs.filter((f) => {
     const q = faqQuery.trim().toLowerCase();
@@ -113,13 +114,29 @@ export function SupportPage() {
   const createTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !user.email) return;
+    if (!user.emailVerified) {
+      pushToast({
+        tone: 'danger',
+        message: t('Please verify your email before opening a ticket.', 'لطفاً پیش از ثبت تیکت، ایمیل حساب خود را تأیید کنید.'),
+      });
+      return;
+    }
+    const cleanSubject = subject.trim();
+    const cleanMessage = initialMessage.trim();
+    if (cleanSubject.length < 3 || cleanMessage.length < 1) {
+      pushToast({
+        tone: 'danger',
+        message: t('Enter a subject (at least 3 characters) and a message.', 'موضوع (حداقل ۳ کاراکتر) و متن پیام را وارد کنید.'),
+      });
+      return;
+    }
     setSubmitting(true);
     try {
       const ticketPayload = {
         userId: user.uid,
         customerEmail: user.email,
         customerName: (user.displayName || 'Customer').slice(0, 120),
-        subject: subject.trim().slice(0, 180),
+        subject: cleanSubject.slice(0, 180),
         category,
         priority,
         status: 'open' as const,
@@ -133,7 +150,7 @@ export function SupportPage() {
         senderUid: user.uid,
         senderName: (user.displayName || 'Customer').slice(0, 120),
         senderRole: 'customer' as const,
-        body: initialMessage.trim().slice(0, 3000),
+        body: cleanMessage.slice(0, 3000),
         isInternal: false,
         createdAt: serverTimestamp(),
       };
@@ -158,13 +175,24 @@ export function SupportPage() {
 
   const sendReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !selectedId || !replyBody.trim()) return;
+    const cleanReply = replyBody.trim();
+    if (!user || !selectedId || !cleanReply || sendingReply) return;
+    if (!user.emailVerified) {
+      pushToast({
+        tone: 'danger',
+        message: t('Please verify your email before sending a reply.', 'لطفاً پیش از ارسال پاسخ، ایمیل حساب خود را تأیید کنید.'),
+      });
+      return;
+    }
+    const targetTicket = tickets.find((tk) => tk.id === selectedId);
+    if (targetTicket?.status === 'closed') return;
+    setSendingReply(true);
     try {
       const payload = {
         senderUid: user.uid,
         senderName: (user.displayName || 'Customer').slice(0, 120),
         senderRole: 'customer' as const,
-        body: replyBody.trim().slice(0, 3000),
+        body: cleanReply.slice(0, 3000),
         isInternal: false,
         createdAt: serverTimestamp(),
       };
@@ -184,6 +212,8 @@ export function SupportPage() {
     } catch (err) {
       logFirestoreError(err, OperationType.CREATE, `supportTickets/${selectedId}/messages`);
       pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
+    } finally {
+      setSendingReply(false);
     }
   };
 
@@ -381,8 +411,12 @@ export function SupportPage() {
                         placeholder={t('Write a reply...', 'پاسخ خود را بنویسید...')}
                         className="flex-1 px-3 py-2 text-xs border border-[#C9CBC6]"
                       />
-                      <button type="submit" className="px-4 py-2 text-xs bg-[#141517] text-white">
-                        {t('Send', 'ارسال')}
+                      <button
+                        type="submit"
+                        disabled={sendingReply}
+                        className="px-4 py-2 text-xs bg-[#141517] text-white disabled:bg-[#C9CBC6]"
+                      >
+                        {sendingReply ? t('Sending...', 'در حال ارسال...') : t('Send', 'ارسال')}
                       </button>
                     </form>
                   )}

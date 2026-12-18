@@ -302,25 +302,52 @@ export function AdminCatalogOps({
       onNotify(t('Provide valid ID, English title, and Persian title.', 'شناسه، عنوان انگلیسی و عنوان فارسی الزامی هستند.'), 'danger');
       return;
     }
-    if (!Number.isInteger(basePriceCents) || basePriceCents < 100) {
-      onNotify(t('Base price must be at least $1.00 USD.', 'قیمت پایه باید حداقل ۱ دلار باشد.'), 'danger');
+    if (!Number.isInteger(basePriceCents) || basePriceCents < 100 || basePriceCents > 50_000_000) {
+      onNotify(
+        t('Base price must be between $1.00 and $500,000.00 USD.', 'قیمت پایه باید بین ۱ تا ۵۰۰٬۰۰۰ دلار باشد.'),
+        'danger',
+      );
       return;
     }
-    if (draft.variants.length === 0) {
-      onNotify(t('Add at least one SKU variant.', 'حداقل یک تنوع (SKU) اضافه کنید.'), 'danger');
+    if (draft.variants.length === 0 || draft.variants.length > 24) {
+      onNotify(t('Add between 1 and 24 SKU variants.', 'بین ۱ تا ۲۴ تنوع (SKU) اضافه کنید.'), 'danger');
       return;
     }
 
+    const isSafeImageUrl = (url: string) =>
+      (url.startsWith('/') && !url.startsWith('//')) || url.startsWith('https://') || url.startsWith('http://');
+
+    const mainImageUrl = draft.imageUrl.trim().slice(0, 500);
+    if (mainImageUrl && !isSafeImageUrl(mainImageUrl)) {
+      onNotify(
+        t('Product image URL must start with /, https://, or http://.', 'آدرس تصویر محصول باید با / یا https:// شروع شود.'),
+        'danger',
+      );
+      return;
+    }
+
+    for (const v of draft.variants) {
+      const vImg = v.imageUrl?.trim() || '';
+      if (vImg && !isSafeImageUrl(vImg)) {
+        onNotify(
+          t('Variant image URLs must start with /, https://, or http://.', 'آدرس تصویر تنوع‌ها باید با / یا https:// شروع شود.'),
+          'danger',
+        );
+        return;
+      }
+    }
+
+    const fallbackWarehouseId = sanitizeId(warehouses[0]?.id || '') || 'wh-tehran';
     const cleanVariants: ProductVariant[] = draft.variants.map((v, idx) => ({
-      id: sanitizeId(v.id || `var-${idx + 1}`),
-      sku: sanitizeId(v.sku.toUpperCase() || `${cleanId.toUpperCase()}-${idx + 1}`),
+      id: sanitizeId(v.id) || `var-${idx + 1}`,
+      sku: sanitizeId(v.sku.toUpperCase()) || sanitizeId(`${cleanId.toUpperCase()}-${idx + 1}`) || `SKU-${idx + 1}`,
       labelEn: v.labelEn.trim() || 'Standard',
       labelFa: v.labelFa.trim() || 'استاندارد',
       colorHex: /^#[0-9a-fA-F]{3,8}$/.test(v.colorHex) ? v.colorHex : '#242629',
       size: v.size.trim() || 'Standard',
-      priceCents: Math.max(100, Math.round(Number(v.priceCents) || basePriceCents)),
+      priceCents: Math.min(50_000_000, Math.max(100, Math.round(Number(v.priceCents) || basePriceCents))),
       defaultStock: Math.max(0, Math.floor(Number(v.defaultStock) || 0)),
-      warehouseId: sanitizeId(v.warehouseId || warehouses[0]?.id || 'wh-tehran'),
+      warehouseId: sanitizeId(v.warehouseId) || fallbackWarehouseId,
       ...(v.imageUrl?.trim() ? { imageUrl: v.imageUrl.trim().slice(0, 500) } : {}),
     }));
 
@@ -351,7 +378,7 @@ export function AdminCatalogOps({
     const payload = stripUndefined({
       id: cleanId,
       slug: cleanSlug.length >= 2 ? cleanSlug : cleanId,
-      vendorId: sanitizeId(draft.vendorId || 'arsenal-studio'),
+      vendorId: sanitizeId(draft.vendorId) || 'arsenal-studio',
       brand: draft.brand.trim().slice(0, 80) || 'Arsenal Studio',
       category: draft.category,
       collection: draft.collection.trim().slice(0, 80) || undefined,
@@ -363,7 +390,7 @@ export function AdminCatalogOps({
       descriptionFa: draft.descriptionFa.trim().slice(0, 4000) || undefined,
       basePriceCents,
       compareAtPriceCents: compareAtCents && compareAtCents > 0 ? compareAtCents : undefined,
-      imageUrl: draft.imageUrl.trim().slice(0, 500) || undefined,
+      imageUrl: mainImageUrl || undefined,
       plateKey: draft.plateKey.trim().slice(0, 64) || undefined,
       featured: draft.featured,
       isNew: draft.isNewFlag,
@@ -394,12 +421,13 @@ export function AdminCatalogOps({
 
     setBusy(true);
     try {
-      await setDoc(doc(db, 'products', cleanId), payload);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'products', cleanId), payload);
       // Ensure inventory records exist for any new SKUs when caller can manage inventory
       if (canManageInventory) {
         for (const v of cleanVariants) {
           if (!inventoryBySku[v.sku]) {
-            await setDoc(doc(db, 'inventory', v.sku), {
+            batch.set(doc(db, 'inventory', v.sku), {
               sku: v.sku,
               productId: cleanId,
               variantId: v.id,
@@ -413,6 +441,7 @@ export function AdminCatalogOps({
           }
         }
       }
+      await batch.commit();
       await onAudit(
         draft.isNew ? 'product.create' : 'product.update',
         'product',
@@ -706,7 +735,12 @@ export function AdminCatalogOps({
       onNotify(t('Enter name, code, and 2-letter ISO country code.', 'نام، کد و کد دوحرفی کشور را وارد کنید.'), 'danger');
       return;
     }
-    const id = whEditId || sanitizeId(`wh-${whCode.toLowerCase()}`);
+    const rawWhId = sanitizeId(`wh-${whCode.toLowerCase()}`);
+    const id =
+      whEditId ||
+      (rawWhId.length >= 4 && !warehouses.some((w) => w.id === rawWhId)
+        ? rawWhId
+        : `wh-${Date.now().toString(36)}`);
     setBusy(true);
     try {
       await setDoc(

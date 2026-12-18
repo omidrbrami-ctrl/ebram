@@ -296,7 +296,10 @@ export function AdminGrowthCms({
     expiresAt?: string;
   }) => {
     const minNoteEn = params.minSubtotalCents > 0 ? ` on orders $${(params.minSubtotalCents / 100).toFixed(0)}+` : '';
-    const minNoteFa = params.minSubtotalCents > 0 ? ` برای سفارش‌های بالای ${(params.minSubtotalCents / 100).toFixed(0)} دلار` : '';
+    const minNoteFa =
+      params.minSubtotalCents > 0
+        ? ` برای سفارش‌های بالای ${num(Math.round(params.minSubtotalCents / 100))} دلار`
+        : '';
     const benefitEn =
       params.type === 'percent'
         ? `${params.value}% off`
@@ -439,7 +442,7 @@ export function AdminGrowthCms({
         const batch = writeBatch(db);
         batch.set(doc(db, 'coupons', code), couponPayload);
         batch.set(doc(db, 'cmsConfig', 'homepage'), {
-          data: nextCms,
+          data: stripUndefined(nextCms as unknown as Record<string, unknown>),
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
@@ -460,7 +463,7 @@ export function AdminGrowthCms({
         const batch = writeBatch(db);
         batch.set(doc(db, 'coupons', code), couponPayload);
         batch.set(doc(db, 'cmsConfig', 'homepage'), {
-          data: nextCms,
+          data: stripUndefined(nextCms as unknown as Record<string, unknown>),
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
@@ -526,7 +529,7 @@ export function AdminGrowthCms({
         updatedAt: serverTimestamp(),
       });
       batch.set(doc(db, 'cmsConfig', 'homepage'), {
-        data: nextCms,
+        data: stripUndefined(nextCms as unknown as Record<string, unknown>),
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
@@ -544,13 +547,36 @@ export function AdminGrowthCms({
 
   const handleToggleCoupon = async (c: Coupon) => {
     if (!canManageMarketing) return;
+    const nextActive = !c.active;
+    const shouldClearBanner = !nextActive && cms.announcementCode === c.code;
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'coupons', c.code), {
-        active: !c.active,
-        updatedAt: serverTimestamp(),
-      });
-      await onAudit('coupon.toggle', 'coupon', c.code, `Set coupon ${c.code} active=${!c.active}`);
+      if (shouldClearBanner) {
+        const nextCms: CmsHomepageData = {
+          ...cms,
+          announcementEnabled: false,
+          announcementCode: '',
+        };
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'coupons', c.code), {
+          active: false,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'cmsConfig', 'homepage'), {
+          data: stripUndefined(nextCms as unknown as Record<string, unknown>),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        setCmsDraft(nextCms);
+        await onRefreshStoreCatalog();
+        await onAudit('coupon.toggle', 'coupon', c.code, `Paused coupon ${c.code} and removed it from top banner`);
+      } else {
+        await updateDoc(doc(db, 'coupons', c.code), {
+          active: nextActive,
+          updatedAt: serverTimestamp(),
+        });
+        await onAudit('coupon.toggle', 'coupon', c.code, `Set coupon ${c.code} active=${nextActive}`);
+      }
       await onRefresh();
     } catch (err) {
       onNotify(formatFriendlyFirestoreError(err), 'danger');
@@ -572,7 +598,7 @@ export function AdminGrowthCms({
         const batch = writeBatch(db);
         batch.delete(doc(db, 'coupons', code));
         batch.set(doc(db, 'cmsConfig', 'homepage'), {
-          data: nextCms,
+          data: stripUndefined(nextCms as unknown as Record<string, unknown>),
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
@@ -766,14 +792,24 @@ export function AdminGrowthCms({
   };
 
   const handleAddFaq = () => {
-    if (!newFaqQEn.trim() || !newFaqAEn.trim()) return;
+    const qEn = newFaqQEn.trim();
+    const qFa = newFaqQFa.trim();
+    const aEn = newFaqAEn.trim();
+    const aFa = newFaqAFa.trim();
+    if ((!qEn && !qFa) || (!aEn && !aFa)) {
+      onNotify(
+        t('Enter a question and answer in at least one language.', 'پرسش و پاسخ را حداقل به یک زبان وارد کنید.'),
+        'danger',
+      );
+      return;
+    }
     const item: FaqItem = {
       id: `faq-${Date.now()}`,
       category: newFaqCat,
-      questionEn: newFaqQEn.trim(),
-      questionFa: newFaqQFa.trim() || newFaqQEn.trim(),
-      answerEn: newFaqAEn.trim(),
-      answerFa: newFaqAFa.trim() || newFaqAEn.trim(),
+      questionEn: qEn || qFa,
+      questionFa: qFa || qEn,
+      answerEn: aEn || aFa,
+      answerFa: aFa || aEn,
     };
     setCmsDraft({ ...cmsDraft, faqs: [...cmsDraft.faqs, item] });
     setNewFaqQEn('');
@@ -787,7 +823,7 @@ export function AdminGrowthCms({
     setBusy(true);
     try {
       await setDoc(doc(db, 'cmsConfig', 'homepage'), {
-        data: cmsDraft,
+        data: stripUndefined(cmsDraft as unknown as Record<string, unknown>),
         updatedAt: serverTimestamp(),
       });
       await onAudit('cms.update', 'cmsConfig', 'homepage', 'Updated homepage sections, announcement, hero, and FAQs');
@@ -806,7 +842,7 @@ export function AdminGrowthCms({
     if (!isSuperAdmin) return;
     const uid = staffUid.trim();
     const email = staffEmail.trim().toLowerCase();
-    if (!/^[a-zA-Z0-9_-]{4,128}$/.test(uid) || !email.includes('@')) {
+    if (!/^[a-zA-Z0-9_-]{4,128}$/.test(uid) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       onNotify(t('Enter a valid Firebase UID and email address.', 'شناسه UID و ایمیل معتبر وارد کنید.'), 'danger');
       return;
     }

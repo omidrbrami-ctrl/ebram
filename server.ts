@@ -2,8 +2,8 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { GoogleGenAI } from '@google/genai';
+import compression from 'compression';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
@@ -730,7 +730,7 @@ app.post('/api/v1/ai/assistant', rateLimit('ai', 20, 60_000), async (req, res) =
             output = { count: found.length, products: found.map(summarizeProduct) };
           } else if (call.name === 'get_product_details') {
             const needle = String(args.productId ?? '').trim();
-            const found = products.find((p) => p.id === needle || p.slug === needle);
+            const found = products.find((p) => !p.archived && (p.id === needle || p.slug === needle));
             if (found) {
               recommendedIds.add(found.id);
               output = {
@@ -747,7 +747,7 @@ app.post('/api/v1/ai/assistant', rateLimit('ai', 20, 60_000), async (req, res) =
             }
           } else if (call.name === 'compare_products') {
             const ids = Array.isArray(args.productIds) ? args.productIds.map(String).slice(0, 4) : [];
-            const found = products.filter((p) => ids.includes(p.id) || ids.includes(p.slug));
+            const found = products.filter((p) => !p.archived && (ids.includes(p.id) || ids.includes(p.slug)));
             for (const f of found) recommendedIds.add(f.id);
             output = { products: found.map((p) => ({ ...summarizeProduct(p), specs: p.specs })) };
           } else if (call.name === 'get_store_policies') {
@@ -757,7 +757,9 @@ app.post('/api/v1/ai/assistant', rateLimit('ai', 20, 60_000), async (req, res) =
               output = { error: 'Customer must be signed in to inspect personal order status.' };
             } else {
               const oid = String(args.orderId ?? '').trim();
-              const order = await fetchFirestoreDoc<Record<string, unknown>>(`orders/${oid}`, user.idToken);
+              const order = /^[a-zA-Z0-9_-]{1,128}$/.test(oid)
+                ? await fetchFirestoreDoc<Record<string, unknown>>(`orders/${oid}`, user.idToken)
+                : null;
               if (!order || order.userId !== user.uid) {
                 output = { error: 'Order not found for the signed-in account.' };
               } else {
@@ -838,11 +840,8 @@ app.get('/sitemap.xml', (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Zero-dependency Brotli / Gzip response compression middleware
+// Response header helpers & Static / Vite Dev Middleware
 // ---------------------------------------------------------------------------
-const COMPRESSIBLE_RE =
-  /^(text\/|application\/(javascript|json|xml|manifest\+json)|image\/svg\+xml)/i;
-
 function appendVary(res: Response, value: string) {
   const existing = res.getHeader('Vary');
   if (!existing) {
@@ -857,139 +856,14 @@ function appendVary(res: Response, value: string) {
   }
 }
 
-function createCompressionMiddleware() {
-  return (req: Request, res: Response, next: NextFunction) => {
-    if (req.method === 'HEAD') {
-      next();
-      return;
-    }
-    const accept = String(req.headers['accept-encoding'] ?? '');
-    const encoding: 'br' | 'gzip' | null = /\bbr\b/i.test(accept)
-      ? 'br'
-      : /\bgzip\b/i.test(accept)
-      ? 'gzip'
-      : null;
-    if (!encoding) {
-      next();
-      return;
-    }
-
-    let decided = false;
-    let compressor: zlib.BrotliCompress | zlib.Gzip | null = null;
-    const origWrite = res.write.bind(res);
-    const origEnd = res.end.bind(res);
-
-    const shouldCompress = (): boolean => {
-      if (res.statusCode === 204 || res.statusCode === 304) return false;
-      if (res.getHeader('Content-Encoding')) return false;
-      const cacheControl = String(res.getHeader('Cache-Control') ?? '');
-      if (/\bno-transform\b/i.test(cacheControl)) return false;
-      const contentType = String(res.getHeader('Content-Type') ?? '');
-      if (!COMPRESSIBLE_RE.test(contentType)) return false;
-      const lenHeader = res.getHeader('Content-Length');
-      if (lenHeader !== undefined && Number(lenHeader) < 1024) return false;
-      return true;
-    };
-
-    const ensureStream = () => {
-      if (decided) return compressor;
-      decided = true;
-      if (!shouldCompress()) return null;
-
-      appendVary(res, 'Accept-Encoding');
-      res.setHeader('Content-Encoding', encoding);
-      res.removeHeader('Content-Length');
-
-      compressor =
-        encoding === 'br'
-          ? zlib.createBrotliCompress({
-              params: {
-                [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
-              },
-            })
-          : zlib.createGzip({ level: 6 });
-
-      compressor.on('data', (chunk: Buffer) => {
-        origWrite(chunk);
-      });
-      compressor.on('end', () => {
-        origEnd();
-      });
-      compressor.on('error', () => {
-        res.destroy();
-      });
-      return compressor;
-    };
-
-    res.write = ((
-      chunk: unknown,
-      encodingOrCb?: BufferEncoding | ((error: Error | null | undefined) => void),
-      cb?: (error: Error | null | undefined) => void,
-    ): boolean => {
-      const stream = ensureStream();
-      if (!stream) {
-        return origWrite(chunk as string, encodingOrCb as BufferEncoding, cb);
-      }
-      if (typeof encodingOrCb === 'function') {
-        return stream.write(chunk as string | Buffer, encodingOrCb);
-      }
-      if (typeof encodingOrCb === 'string') {
-        return stream.write(chunk as string | Buffer, encodingOrCb, cb);
-      }
-      return stream.write(chunk as string | Buffer, cb);
-    }) as Response['write'];
-
-    res.end = ((
-      chunk?: unknown,
-      encodingOrCb?: BufferEncoding | (() => void),
-      cb?: () => void,
-    ): Response => {
-      const hasChunk = chunk !== undefined && chunk !== null && typeof chunk !== 'function';
-      if (!decided && hasChunk) {
-        const size = Buffer.isBuffer(chunk)
-          ? chunk.byteLength
-          : typeof chunk === 'string'
-          ? Buffer.byteLength(chunk, typeof encodingOrCb === 'string' ? encodingOrCb : 'utf8')
-          : 0;
-        if (size < 1024 && res.getHeader('Content-Length') === undefined) {
-          decided = true;
-          return origEnd(chunk as string, encodingOrCb as BufferEncoding, cb);
-        }
-      }
-      const stream = ensureStream();
-      if (!stream) {
-        return origEnd(chunk as string, encodingOrCb as BufferEncoding, cb);
-      }
-      if (typeof chunk === 'function') {
-        stream.end();
-        chunk();
-        return res;
-      }
-      if (typeof encodingOrCb === 'function') {
-        stream.end(chunk as string | Buffer, encodingOrCb);
-        return res;
-      }
-      if (typeof encodingOrCb === 'string') {
-        stream.end(chunk as string | Buffer, encodingOrCb, cb);
-        return res;
-      }
-      stream.end(chunk as string | Buffer, cb);
-      return res;
-    }) as Response['end'];
-
-    next();
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Static & Vite Dev Middleware
-// ---------------------------------------------------------------------------
 const IMAGE_BASE_DIR = path.join(DIST_DIR, 'src', 'assets', 'images');
 const SAFE_IMAGE_RE = /^\/src\/assets\/images\/([a-zA-Z0-9_-]+)\.jpg$/;
 
 async function startServer() {
   app.disable('x-powered-by');
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(DIST_DIR);
+  const isProd =
+    (process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER)) &&
+    fs.existsSync(DIST_DIR);
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -999,7 +873,8 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(createCompressionMiddleware());
+    // Express compression handles Brotli/Gzip with proper drain backpressure & Range/304 guards
+    app.use(compression({ threshold: 1024 }));
 
     // Serve WebP sibling transparently when browser advertises Accept: image/webp
     app.get(SAFE_IMAGE_RE, (req, res, next) => {
@@ -1047,7 +922,12 @@ async function startServer() {
     );
 
     app.use((req, res, next) => {
-      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+      if (
+        (req.method !== 'GET' && req.method !== 'HEAD') ||
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/assets/') ||
+        req.path.startsWith('/src/')
+      ) {
         next();
         return;
       }

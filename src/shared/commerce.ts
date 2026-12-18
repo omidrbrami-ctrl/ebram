@@ -526,3 +526,29 @@ export function formatTopicCategoryLabel(category: string, locale: Locale): stri
   return category.replace(/_/g, ' ');
 }
 
+export function formatCouponError(error: string | null | undefined, locale: Locale): string {
+  if (!error) return '';
+  if (locale !== 'fa') return error;
+  if (error === 'Coupon code not found.') return 'کد تخفیف یافت نشد.';
+  if (error === 'This coupon is currently inactive.') return 'این کد تخفیف در حال حاضر غیرفعال است.';
+  if (error === 'This coupon is not active yet.') return 'زمان شروع این کد تخفیف هنوز نرسیده است.';
+  if (error === 'This coupon has expired.') return 'مهلت استفاده از این کد تخفیف به پایان رسیده است.';
+  if (error === 'This coupon has reached its redemption limit.') return 'سقف استفاده از این کد تخفیف تکمیل شده است.';
+  if (error === 'This private coupon is assigned to a different email address.') {
+    return 'این کد تخفیف خصوصی برای ایمیل دیگری ثبت شده است.';
+  }
+  if (error === 'Sign in with the eligible email address to use this private coupon.') {
+    return 'برای استفاده از این کد تخفیف خصوصی، با ایمیل مجاز وارد حساب خود شوید.';
+  }
+  if (error === 'Automatic 5% privilege saves more and cannot stack with this coupon.') {
+    return 'تخفیف خودکار ۵٪ مبلغ بیشتری کم می‌کند و با این کد قابل تجمیع نیست.';
+  }
+  const minMatch = /^Minimum subtotal of \$(\d+) required\.$/.exec(error);
+  if (minMatch) {
+    const amount = Number(minMatch[1]).toLocaleString('fa-IR');
+    return `حداقل مبلغ سفارش برای این کد ${amount} دلار است.`;
+  }
+  return error;
+}
+
+

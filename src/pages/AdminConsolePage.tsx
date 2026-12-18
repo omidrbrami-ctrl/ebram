@@ -533,7 +533,7 @@ export function AdminConsolePage() {
 
   // -------------------- Vendor approval --------------------
   const handleReviewApplication = async (app: VendorApplication, decision: 'approved' | 'rejected') => {
-    if (!isAdmin) return;
+    if (!isAdmin || app.status !== 'pending') return;
     setBusy(true);
     try {
       const batch = writeBatch(db);
@@ -542,7 +542,11 @@ export function AdminConsolePage() {
         updatedAt: serverTimestamp(),
       });
       if (decision === 'approved') {
-        const vendorId = sanitizeId(app.studioName.toLowerCase().replace(/\s+/g, '-')) || `vendor-${app.id.slice(0, 8)}`;
+        const rawSlug = sanitizeId(app.studioName.toLowerCase().replace(/\s+/g, '-'));
+        const baseId = rawSlug.length >= 2 ? rawSlug : `vendor-${app.id.slice(0, 8)}`;
+        const vendorId = vendors.some((v) => v.id === baseId)
+          ? `${baseId.slice(0, 110)}-${app.id.slice(0, 6)}`
+          : baseId;
         const commission = Math.max(0, Math.min(60, Number(commissionDrafts[app.id] ?? 12)));
         const country = (app.country || 'US').trim().toUpperCase().slice(0, 2);
         batch.set(doc(db, 'vendors', vendorId), {

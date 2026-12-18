@@ -143,7 +143,7 @@ export function VendorPortalPage() {
           return (
             <article key={v.id} className="bg-white border border-[#E2E3E0] p-6 space-y-3">
               <div className="text-xs text-[#585B60]">
-                {v.city}, {v.country} · {v.verified ? t('Verified', 'تأییدشده') : t('Partner', 'همکار')}
+                {[v.city, v.country].filter(Boolean).join(', ')} · {v.verified ? t('Verified', 'تأییدشده') : t('Partner', 'همکار')}
               </div>
               <h2 className="font-display text-2xl text-[#141517]">
                 {locale === 'fa' ? v.nameFa : v.nameEn}

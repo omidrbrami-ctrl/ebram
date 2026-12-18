@@ -759,7 +759,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'value', 'minSubtotalCents', 'maxUses', 'usedCount', 'noStacking', 'active', 'visibility', 'allowedEmail', 'startsAt', 'expiresAt', 'note', 'updatedAt']))
           || (existing().active == true
             && (!('maxUses' in existing()) || existing().maxUses == 0 || existing().get('usedCount', 0) < existing().maxUses)
-            && (!('allowedEmail' in existing()) || existing().allowedEmail == '' || existing().allowedEmail.lower() == request.auth.token.email.lower())
+            && (!('allowedEmail' in existing()) || existing().allowedEmail == '' || (request.auth.token.email is string && existing().allowedEmail.lower() == request.auth.token.email.lower()))
             && incoming().usedCount == existing().get('usedCount', 0) + 1
             && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']))
         );
@@ -838,11 +838,11 @@ service cloud.firestore {
           && isValidTicketMessage(incoming())
           && incoming().senderUid == request.auth.uid
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/supportTickets/$(ticketId))
+          && existsAfter(/databases/$(database)/documents/supportTickets/$(ticketId))
           && (
             (canManageSupport() && incoming().senderRole == 'staff')
-            || (get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.userId == request.auth.uid
-                && get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.status != 'closed'
+            || (getAfter(/databases/$(database)/documents/supportTickets/$(ticketId)).data.userId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/supportTickets/$(ticketId)).data.status != 'closed'
                 && incoming().senderRole == 'customer'
                 && incoming().isInternal == false)
           );

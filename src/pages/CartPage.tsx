@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Minus, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { GIFT_WRAP_CENTS, SHIPPING_METHODS } from '../shared/catalog';
+import { formatCouponError } from '../shared/commerce';
 import { useStore } from '../store/useStore';
 import type { ShippingMethod } from '../types/commerce';
 import { ProductVisual } from '../components/ProductVisual';
@@ -286,7 +287,9 @@ export function CartPage() {
               </button>
             )}
           </form>
-          {quote.couponError && <p className="text-xs text-[#B42318]">{quote.couponError}</p>}
+          {quote.couponError && (
+            <p className="text-xs text-[#B42318]">{formatCouponError(quote.couponError, locale)}</p>
+          )}
           {!quote.couponError && quote.couponApplied && (
             <p className="text-xs text-[#135D3B]">
               {t(

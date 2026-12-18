@@ -3,6 +3,7 @@ import { Minus, Plus, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '../i18n';
 import { GIFT_WRAP_CENTS } from '../shared/catalog';
+import { formatCouponError } from '../shared/commerce';
 import { useStore } from '../store/useStore';
 import { EASE_OUT_EXPO, useBodyScrollLock, useEscapeKey } from './MotionPrimitives';
 import { ProductVisual } from './ProductVisual';
@@ -345,7 +346,9 @@ export function CartDrawer() {
                     </button>
                   )}
                 </form>
-                {quote.couponError && <p className="text-xs text-[#B42318]">{quote.couponError}</p>}
+                {quote.couponError && (
+                  <p className="text-xs text-[#B42318]">{formatCouponError(quote.couponError, locale)}</p>
+                )}
                 {!quote.couponError && quote.couponApplied && (
                   <p className="text-xs text-[#135D3B]">
                     {t(

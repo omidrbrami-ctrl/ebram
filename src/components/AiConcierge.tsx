@@ -50,7 +50,7 @@ export function AiConcierge() {
         ];
 
   const sendMessage = async (text: string) => {
-    const clean = text.trim();
+    const clean = text.trim().slice(0, 1500);
     if (!clean || loading) return;
     setError(null);
     const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text: clean };
@@ -67,10 +67,14 @@ export function AiConcierge() {
       const resp = await fetch('/api/v1/ai/assistant', {
         method: 'POST',
         headers,
+        signal:
+          typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+            ? AbortSignal.timeout(30_000)
+            : undefined,
         body: JSON.stringify({
           message: clean,
           locale,
-          history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+          history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text.slice(0, 1950) })),
         }),
       });
       type AssistantResponse = {
@@ -100,8 +104,13 @@ export function AiConcierge() {
           toolsUsed: data.toolsUsed ?? [],
         },
       ]);
-    } catch {
-      setError(t('Network error reaching the assistant.', 'خطای شبکه در ارتباط با سرور.'));
+    } catch (err) {
+      const isTimeout = err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      setError(
+        isTimeout
+          ? t('The assistant took too long to respond. Please try again.', 'پاسخ‌گویی دستیار طولانی شد. لطفاً دوباره تلاش کنید.')
+          : t('Network error reaching the assistant.', 'خطای شبکه در ارتباط با سرور.'),
+      );
     } finally {
       setLoading(false);
     }

@@ -383,8 +383,12 @@ export function ProductVisual({
     setFailed(false);
   }, [imageUrl]);
 
-  const showPlate = mode === 'plate' || !imageUrl || failed;
-  const webpUrl = toWebpUrl(imageUrl);
+  const safeImageUrl =
+    imageUrl && ((imageUrl.startsWith('/') && !imageUrl.startsWith('//')) || imageUrl.startsWith('https://') || imageUrl.startsWith('http://'))
+      ? imageUrl
+      : undefined;
+  const showPlate = mode === 'plate' || !safeImageUrl || failed;
+  const webpUrl = toWebpUrl(safeImageUrl);
 
   return (
     <div className={`relative w-full overflow-hidden bg-[#EFEFEE] ${aspectClass} ${className}`}>
@@ -394,7 +398,7 @@ export function ProductVisual({
         <picture className="block w-full h-full">
           {webpUrl && <source srcSet={webpUrl} type="image/webp" />}
           <img
-            src={imageUrl}
+            src={safeImageUrl}
             alt={alt}
             width={960}
             height={717}

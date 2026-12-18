@@ -4,6 +4,7 @@ import { BASELINE_COUPONS, BASELINE_PRODUCTS } from '../src/shared/catalog.ts';
 import {
   calculateCartQuote,
   filterAndSortProducts,
+  formatCouponError,
   formatMoney,
   formatPaymentMethodLabel,
   formatStatusLabel,
@@ -310,5 +311,7 @@ test('enforces coupon start date, end-of-day expiry, email lock, and maxUses lim
   });
   assert.equal(exhausted.couponApplied, null);
   assert.ok(exhausted.couponError?.includes('redemption limit'));
+  assert.equal(formatCouponError(exhausted.couponError, 'fa'), 'سقف استفاده از این کد تخفیف تکمیل شده است.');
+  assert.ok(formatCouponError('Minimum subtotal of $100 required.', 'fa').includes('۱۰۰'));
 });
 

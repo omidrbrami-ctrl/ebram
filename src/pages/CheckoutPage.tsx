@@ -14,7 +14,12 @@ import { db, formatFriendlyFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { SHIPPING_METHODS } from '../shared/catalog';
-import { formatPaymentMethodLabel, formatStatusLabel, generateOrderNumber } from '../shared/commerce';
+import {
+  formatCouponError,
+  formatPaymentMethodLabel,
+  formatStatusLabel,
+  generateOrderNumber,
+} from '../shared/commerce';
 import type {
   CartQuote,
   OrderStatus,
@@ -250,6 +255,7 @@ export function CheckoutPage() {
         });
         const confirmData = await safeReadJson<{ intent?: typeof intent; error?: string }>(confirmResp);
         if (!confirmResp.ok || !confirmData?.intent) {
+          idempotencyKeyRef.current = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
           setError(confirmData?.error || t('Payment confirmation failed.', 'تأیید پرداخت انجام نشد.'));
           return;
         }
@@ -942,8 +948,21 @@ export function CheckoutPage() {
               </div>
               {quote.discountCents > 0 && (
                 <div className="flex justify-between text-[#135D3B]">
-                  <dt>{t('Discount', 'تخفیف')}</dt>
+                  <dt>
+                    {t('Discount', 'تخفیف')}
+                    {quote.couponApplied && (
+                      <span className="ms-1.5 text-xs font-mono-num uppercase">({quote.couponApplied})</span>
+                    )}
+                  </dt>
                   <dd className="font-mono-num">−{money(quote.discountCents)}</dd>
+                </div>
+              )}
+              {quote.discountCents === 0 && quote.couponApplied && (
+                <div className="flex justify-between text-[#135D3B] text-xs">
+                  <dt>
+                    {t('Coupon', 'کد تخفیف')} <span className="font-mono-num uppercase">({quote.couponApplied})</span>
+                  </dt>
+                  <dd>{t('Free shipping', 'ارسال رایگان')}</dd>
                 </div>
               )}
               {quote.giftWrapCents > 0 && (
@@ -973,6 +992,11 @@ export function CheckoutPage() {
                 <dd className="font-mono-num">{money(quote.totalCents)}</dd>
               </div>
             </dl>
+            {quote.couponError && (
+              <p className="text-xs text-[#A61B2B] bg-[#A61B2B]/5 border border-[#A61B2B]/20 px-3 py-2">
+                {formatCouponError(quote.couponError, locale)}
+              </p>
+            )}
           </aside>
         </div>
       )}
