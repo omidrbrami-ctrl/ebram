@@ -1,10 +1,19 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Vazirmatn Fallback";
+  src: local("Tahoma"), local("Arial"), local("Segoe UI");
+  size-adjust: 100%;
+  ascent-override: 102%;
+  descent-override: 38%;
+  line-gap-override: 0%;
+}
+
 @theme {
   --font-display: "Barlow Condensed", "DM Sans", sans-serif;
   --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-fa: "Vazirmatn", "DM Sans", sans-serif;
+  --font-fa: "Vazirmatn", "Vazirmatn Fallback", system-ui, sans-serif;
 
   --color-canvas: #F8F8F6;
   --color-surface: #FFFFFF;
@@ -30,7 +39,7 @@
     background-color: var(--color-canvas);
     color: var(--color-ink);
     scroll-behavior: smooth;
-    text-rendering: optimizeLegibility;
+    text-rendering: auto;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -110,17 +119,21 @@ html[lang="fa"] .font-mono-num {
   background-size: 24px 24px;
 }
 
-/* Zero-cost static micro-grain textures encoded inline (matte anodized / gallery paper feel) */
+/* Zero-filter micro-grain textures (avoids expensive SVG feTurbulence rasterization) */
 .editorial-grain {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 120px 120px;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.04) 0.5px, transparent 0.5px),
+    radial-gradient(rgba(255, 255, 255, 0.025) 0.5px, transparent 0.5px);
+  background-size: 6px 6px, 9px 9px;
+  background-position: 0 0, 3px 4px;
 }
 
 .paper-grain {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.92' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23p)' opacity='0.028'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 120px 120px;
+  background-image:
+    radial-gradient(rgba(17, 18, 20, 0.022) 0.5px, transparent 0.5px),
+    radial-gradient(rgba(17, 18, 20, 0.014) 0.5px, transparent 0.5px);
+  background-size: 8px 8px, 11px 11px;
+  background-position: 0 0, 4px 5px;
 }
 
 /* Global storefront backdrop for all inner routes (layered daylight & subtle stone depth) */
@@ -340,22 +353,87 @@ html[dir="rtl"] .obsidian-stage {
   content: "";
   position: absolute;
   top: -40%;
-  left: -120%;
+  left: 0;
   width: 60%;
   height: 180%;
-  transform: skewX(-24deg);
+  transform: translate3d(-220%, 0, 0) skewX(-24deg);
   background: linear-gradient(
     90deg,
     transparent 0%,
     rgba(255, 255, 255, 0.24) 50%,
     transparent 100%
   );
-  transition: left 620ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
   pointer-events: none;
 }
 
 .btn-sheen:hover::after {
-  left: 160%;
+  transform: translate3d(300%, 0, 0) skewX(-24deg);
+}
+
+/* Lightweight compositor-only keyframes replacing Framer Motion on initial route */
+@keyframes ars-route-enter {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.ars-route-enter {
+  animation: ars-route-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ars-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.ars-fade-in {
+  animation: ars-fade-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ars-slide-up {
+  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.ars-slide-up {
+  animation: ars-slide-up 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ars-drawer-rtl {
+  from { transform: translate3d(100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+.ars-drawer-rtl {
+  animation: ars-drawer-rtl 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ars-drawer-ltr {
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+.ars-drawer-ltr {
+  animation: ars-drawer-ltr 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ars-pop {
+  from { transform: scale(1.3); opacity: 0.7; }
+  to { transform: scale(1); opacity: 1; }
+}
+.ars-pop {
+  animation: ars-pop 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ars-hero-slide {
+  from { opacity: 0.3; transform: scale(1.04); }
+  to { opacity: 1; transform: scale(1); }
+}
+.ars-hero-slide {
+  animation: ars-hero-slide 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ars-progress-x {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.ars-progress-x {
+  animation: ars-progress-x 6.2s linear forwards;
 }
 
 /* Sweeping hairline beam for active showcase/campaign top rule */

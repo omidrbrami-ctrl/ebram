@@ -1,16 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import { OperationType, db, formatFriendlyFirestoreError, logFirestoreError } from '../firebase/config';
+import { OperationType, formatFriendlyFirestoreError } from '../firebase/errors';
 import { useAuth } from '../firebase/auth';
 import { useI18n } from '../i18n';
 import {
@@ -171,7 +160,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [vendors, setVendors] = useState<Vendor[]>(BASELINE_VENDORS);
   const [campaigns, setCampaigns] = useState<Campaign[]>(BASELINE_CAMPAIGNS);
   const [cms, setCms] = useState<CmsHomepageData>(DEFAULT_CMS_DATA);
-  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogLoading, setCatalogLoading] = useState(false);
   const [firestoreInitialized, setFirestoreInitialized] = useState(false);
 
   // Cart & discovery state
@@ -213,6 +202,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const refreshCatalog = useCallback(async () => {
     setCatalogLoading(true);
     try {
+      const [{ collection, doc, getDoc, getDocs, limit, query }, { db }] = await Promise.all([
+        import('firebase/firestore'),
+        import('../firebase/config'),
+      ]);
       const [prodSnap, invSnap, vendSnap, campSnap, cmsSnap, seedSnap] = await Promise.allSettled([
         getDocs(query(collection(db, 'products'), limit(100))),
         getDocs(query(collection(db, 'inventory'), limit(200))),
@@ -315,7 +308,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Explicit admin-triggered catalog initialization (guarded by sentinel doc)
   const initializeCatalogInFirestore = useCallback(async () => {
     if (!user || !isAdmin) return;
+    let logFn: ((err: unknown, op: OperationType, path: string | null) => unknown) | null = null;
     try {
+      const [{ doc, getDoc, serverTimestamp, writeBatch }, cfg] = await Promise.all([
+        import('firebase/firestore'),
+        import('../firebase/config'),
+      ]);
+      const { db } = cfg;
+      logFn = cfg.logFirestoreError;
       const sentinelRef = doc(db, 'cmsConfig', 'seedState');
       const existing = await getDoc(sentinelRef);
       if (existing.exists() && existing.data()?.initialized && Number(existing.data()?.version ?? 0) >= 2) {
@@ -326,7 +326,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       const batch = writeBatch(db);
       for (const wh of BASELINE_WAREHOUSES) {
-        const payload: Warehouse & { updatedAt: ReturnType<typeof serverTimestamp> } = {
+        const payload: Warehouse & { updatedAt: unknown } = {
           ...wh,
           updatedAt: serverTimestamp(),
         };
@@ -382,7 +382,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ),
       });
     } catch (err) {
-      logFirestoreError(err, OperationType.WRITE, 'cmsConfig/seedState');
+      logFn?.(err, OperationType.WRITE, 'cmsConfig/seedState');
       pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   }, [user, isAdmin, refreshCatalog, pushToast, locale, t]);
@@ -403,6 +403,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     void (async () => {
       try {
+        const [{ doc, getDoc }, { db }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../firebase/config'),
+        ]);
         const ref = doc(db, 'users', uid, 'carts', 'active');
         const snap = await getDoc(ref);
         if (cartSyncedUid.current !== uid) return;
@@ -440,13 +444,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (syncTimer.current) window.clearTimeout(syncTimer.current);
     syncTimer.current = window.setTimeout(() => {
       if (cartHydratedUid.current !== user.uid) return;
-      void setDoc(doc(db, 'users', user.uid, 'carts', 'active'), {
-        items: cart.slice(0, 50),
-        couponCode: couponCode.slice(0, 40),
-        giftWrap,
-        orderNote: orderNote.slice(0, 500),
-        updatedAt: serverTimestamp(),
-      }).catch((err) => console.error('Cart sync error:', err));
+      void Promise.all([import('firebase/firestore'), import('../firebase/config')])
+        .then(([{ doc, serverTimestamp, setDoc }, { db }]) =>
+          setDoc(doc(db, 'users', user.uid, 'carts', 'active'), {
+            items: cart.slice(0, 50),
+            couponCode: couponCode.slice(0, 40),
+            giftWrap,
+            orderNote: orderNote.slice(0, 500),
+            updatedAt: serverTimestamp(),
+          }),
+        )
+        .catch((err) => console.error('Cart sync error:', err));
     }, 1000);
     return () => {
       if (syncTimer.current) window.clearTimeout(syncTimer.current);
@@ -562,6 +570,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     try {
       if (/^[A-Z0-9_-]{3,40}$/.test(code)) {
+        const [{ doc, getDoc }, { db }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../firebase/config'),
+        ]);
         const snap = await getDoc(doc(db, 'coupons', code));
         if (couponReqSeqRef.current !== reqSeq) return;
         if (snap.exists()) {

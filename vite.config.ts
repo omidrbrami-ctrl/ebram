@@ -14,9 +14,11 @@ export default defineConfig(() => {
         transformIndexHtml: {
           order: 'post',
           handler(html) {
+            const stem = '/src/assets/images/hero_arsenal_flagship_1797537141864';
+            const preloadTag = `<link data-hero-preload="1" rel="preload" as="image" href="${stem}-640.webp" imagesrcset="${stem}-480.webp 480w, ${stem}-640.webp 640w, ${stem}-960.webp 960w, ${stem}.webp 1376w" imagesizes="(max-width: 1023px) calc(100vw - 32px), 54vw" type="image/webp" fetchpriority="high" />`;
             return html.replace(
               '<link rel="preconnect" href="https://fonts.googleapis.com" />',
-              `<link rel="preload" as="image" href="/src/assets/images/hero_arsenal_flagship_1797537141864.webp" type="image/webp" fetchpriority="high" />\n    <link rel="preconnect" href="https://fonts.googleapis.com" />`,
+              `${preloadTag}\n    <link rel="preconnect" href="https://fonts.googleapis.com" />`,
             );
           },
         },
@@ -37,6 +39,21 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Inline the primary stylesheet into dist/index.html to eliminate the render-blocking CSS round trip
+          const indexPath = path.join(distDir, 'index.html');
+          if (fs.existsSync(indexPath)) {
+            let html = fs.readFileSync(indexPath, 'utf8');
+            html = html.replace(
+              /<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/,
+              (full, href: string) => {
+                const cssPath = path.join(distDir, href.replace(/^\//, ''));
+                if (!fs.existsSync(cssPath)) return full;
+                const css = fs.readFileSync(cssPath, 'utf8').replace(/<\/style/gi, '<\\/style');
+                return `<style>${css}</style>`;
+              },
+            );
+            fs.writeFileSync(indexPath, html, 'utf8');
+          }
         },
       },
     ],
@@ -49,10 +66,25 @@ export default defineConfig(() => {
       target: 'es2022',
       cssMinify: true,
       chunkSizeWarningLimit: 650,
+      modulePreload: {
+        resolveDependencies: (_filename, deps) =>
+          deps.filter(
+            (d) =>
+              !d.includes('vendor-firebase') &&
+              !d.includes('vendor-motion') &&
+              !d.includes('vendor-recharts') &&
+              !d.includes('AtelierFlatSketch'),
+          ),
+      },
       rolldownOptions: {
         output: {
           codeSplitting: {
             groups: [
+              {
+                name: 'vite-preload',
+                test: /preload-helper/,
+                priority: 50,
+              },
               {
                 name: 'vendor-react',
                 test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,

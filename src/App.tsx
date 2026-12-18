@@ -3,11 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Suspense, lazy } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { Suspense, lazy, useEffect, useRef } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
-import { EASE_OUT_EXPO } from './components/MotionPrimitives';
 import { AuthProvider } from './firebase/auth';
 import { I18nProvider, useI18n } from './i18n';
 import { StoreProvider, useStore } from './store/useStore';
@@ -80,6 +78,10 @@ function safeDecode(segment: string): string | null {
 
 function AppRoutes() {
   const { path } = useStore();
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+  }, []);
   const clean = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
 
   let view: React.ReactNode = <NotFoundView />;
@@ -116,34 +118,24 @@ function AppRoutes() {
   }
 
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={routeKey}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-      >
-        <Suspense fallback={<RouteFallback />}>{view}</Suspense>
-      </motion.div>
-    </AnimatePresence>
+    <div key={routeKey} className={mountedRef.current ? 'ars-route-enter' : undefined}>
+      <Suspense fallback={<RouteFallback />}>{view}</Suspense>
+    </div>
   );
 }
 
 export default function App() {
   return (
     <ErrorBoundary>
-      <MotionConfig reducedMotion="user" transition={{ ease: EASE_OUT_EXPO }}>
-        <I18nProvider>
-          <AuthProvider>
-            <StoreProvider>
-              <Layout>
-                <AppRoutes />
-              </Layout>
-            </StoreProvider>
-          </AuthProvider>
-        </I18nProvider>
-      </MotionConfig>
+      <I18nProvider>
+        <AuthProvider>
+          <StoreProvider>
+            <Layout>
+              <AppRoutes />
+            </Layout>
+          </StoreProvider>
+        </AuthProvider>
+      </I18nProvider>
     </ErrorBoundary>
   );
 }

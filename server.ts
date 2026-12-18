@@ -11,6 +11,7 @@ import {
   BASELINE_COUPONS,
   BASELINE_PRODUCTS,
   CATEGORIES,
+  DEFAULT_CMS_DATA,
   HERO_IMAGE_URL,
   STORE_POLICIES_TEXT,
   VALID_CATEGORY_IDS,
@@ -921,6 +922,81 @@ async function startServer() {
       }),
     );
 
+    const escapeHtml = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const buildHomeShell = (lang: 'fa' | 'en') => {
+      const isFa = lang === 'fa';
+      const stem = '/src/assets/images/hero_arsenal_flagship_1797537141864';
+      const heroSrcSet = `${stem}-480.webp 480w, ${stem}-640.webp 640w, ${stem}-960.webp 960w, ${stem}.webp 1376w`;
+      const announcement = isFa ? DEFAULT_CMS_DATA.announcementFa : DEFAULT_CMS_DATA.announcementEn;
+      const title = isFa ? DEFAULT_CMS_DATA.heroTitleFa : DEFAULT_CMS_DATA.heroTitleEn;
+      const subtitle = isFa ? DEFAULT_CMS_DATA.heroSubtitleFa : DEFAULT_CMS_DATA.heroSubtitleEn;
+      const cta = isFa ? DEFAULT_CMS_DATA.heroCtaFa : DEFAULT_CMS_DATA.heroCtaEn;
+      const eyebrow = isFa ? 'شمال لندن · تهران · کلکسیون فصل ۲۶' : 'North London · Tehran · Season 26';
+      const stylist = isFa ? 'دستیار خرید' : 'Ask Stylist';
+      const searchLabel = isFa
+        ? 'جستجوی پیراهن، کتانی چرمی، استوک یا کد کالا...'
+        : 'Search jerseys, leather runners, boots, or SKU...';
+      const slideTag = isFa ? 'ویرایش اصلی · فصل ۲۶' : 'Flagship Edit · Season 26';
+      const slideTitle = isFa
+        ? 'بافت فنی مسابقه، چرم طبیعی و دورس سنگین'
+        : 'Matchday Knit, Leather & Heavyweight Fleece';
+      const explore = isFa ? 'مشاهده' : 'Explore';
+      const brand = isFa ? 'آرسنال' : 'ARSENAL';
+      const bagLabel = isFa ? 'سبد · ۰' : 'Bag · 0';
+      const navLabels = isFa
+        ? ['فروشگاه', 'استودیوها', 'پشتیبانی', 'حساب کاربری', 'مقایسه']
+        : ['Shop', 'Studios', 'Support', 'Account', 'Compare'];
+      const navHrefs = ['/shop', '/vendors', '/support', '/account', '/compare'];
+      const navHtml = navLabels
+        .map(
+          (lbl, i) =>
+            `<a href="${navHrefs[i]}" class="relative py-2 whitespace-nowrap shrink-0">${escapeHtml(lbl)}</a>`,
+        )
+        .join('');
+      const slideTitles = isFa
+        ? [
+            'بافت فنی مسابقه، چرم طبیعی و دورس سنگین',
+            'کتانی جیر و چرم کورت هایبوری F-03',
+            'کاپشن بارانی ضدآب آرسنال O-02',
+            'پیراهن سوم کرم و سبز زمردی J-03',
+          ]
+        : [
+            'Matchday Knit, Leather & Heavyweight Fleece',
+            'F-03 Charcoal Suede Court Low',
+            'O-02 Storm Seam-Sealed Parka',
+            'J-03 Marble Heritage Third Jersey',
+          ];
+      const barHtml = slideTitles
+        .map(
+          (st, i) =>
+            `<div class="py-1.5 text-start space-y-1.5"><div class="h-[2px] w-full bg-white/22 overflow-hidden">${
+              i === 0
+                ? '<div class="h-full w-full bg-[#C8102E] origin-left rtl:origin-right" style="transform:scaleX(0)"></div>'
+                : ''
+            }</div><span class="hidden sm:block text-[10px] font-mono-num truncate ${
+              i === 0 ? 'text-white' : 'text-white/50'
+            }">0${i + 1} · ${escapeHtml(st)}</span></div>`,
+        )
+        .join('');
+
+      return `<div class="min-h-screen flex flex-col text-[#111214] site-backdrop relative"><div class="bg-[#060708] text-[#D8DCE3] text-xs h-9 px-4 md:px-8 flex items-center justify-between gap-4 border-b border-white/10"><div class="flex items-center gap-2.5 min-w-0"><p class="truncate">${escapeHtml(announcement)}</p></div></div><header class="sticky top-0 z-40 border-b bg-[#0A0B0D] border-white/10"><div class="max-w-[1440px] mx-auto h-14 md:h-16 px-4 md:px-8 flex items-center justify-between gap-8"><a href="/" class="font-display text-2xl md:text-[28px] font-bold tracking-[0.08em] uppercase text-white whitespace-nowrap shrink-0">${escapeHtml(brand)}</a><nav class="hidden md:flex items-center gap-7 text-sm text-[#B4B8C0]">${navHtml}</nav><div class="flex items-center gap-2 shrink-0"><span class="px-4 py-2 text-xs font-medium bg-[#C8102E] text-white whitespace-nowrap shrink-0 font-mono-num inline-flex items-center gap-1.5">${escapeHtml(bagLabel)}</span></div></div><div aria-hidden="true" class="h-[2px] w-full bg-[#C8102E] origin-left rtl:origin-right pointer-events-none" style="transform:scaleX(0)"></div></header><main class="relative z-[1] flex-1"><section class="obsidian-stage relative text-[#F8F8F6] overflow-hidden border-b border-white/10"><div aria-hidden="true" class="absolute inset-0 bg-grid-dark pointer-events-none"></div><div aria-hidden="true" class="absolute inset-0 hero-atmosphere pointer-events-none"></div><div aria-hidden="true" class="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent pointer-events-none"></div><div class="relative z-10 max-w-[1440px] mx-auto border-x border-white/10"><div class="grid grid-cols-1 lg:grid-cols-12 items-stretch"><div class="lg:col-span-5 px-5 sm:px-8 lg:px-11 py-12 sm:py-16 lg:py-20 flex flex-col justify-between gap-12 border-b lg:border-b-0 lg:border-e border-white/10"><div class="space-y-7"><p class="text-xs font-medium text-[#F0566F] tracking-[0.14em] uppercase">${escapeHtml(eyebrow)}</p><div><h1 class="font-display text-[clamp(2.85rem,5.2vw,5.25rem)] font-bold text-white text-balance ${
+        isFa ? 'leading-[1.15]' : 'leading-[0.94] tracking-[-0.015em] uppercase'
+      }">${escapeHtml(title)}</h1></div><p class="text-sm md:text-base text-[#B8BCC4] leading-relaxed max-w-md">${escapeHtml(subtitle)}</p><div class="pt-2 flex flex-wrap items-center gap-3"><span class="inline-flex items-center gap-2.5 px-7 py-4 text-sm font-medium bg-[#C8102E] text-white whitespace-nowrap">${escapeHtml(cta)}<span class="w-4 h-4 inline-block shrink-0" aria-hidden="true"></span></span><span class="inline-flex items-center gap-2 px-5 py-4 text-sm font-medium border border-white/22 text-white whitespace-nowrap"><span class="w-4 h-4 inline-block shrink-0" aria-hidden="true"></span>${escapeHtml(stylist)}</span></div></div><div><div class="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-xs text-[#A9ADB6] bg-white/[0.035] border border-white/14"><span class="inline-flex items-center gap-2.5 truncate"><span class="w-4 h-4 inline-block shrink-0" aria-hidden="true"></span><span class="truncate">${escapeHtml(searchLabel)}</span></span><kbd dir="ltr" class="font-mono-num text-[10px] text-[#B4B8C0] border border-white/18 bg-white/[0.05] px-1.5 py-0.5 hidden sm:inline shrink-0">⌘K</kbd></div></div></div><div class="lg:col-span-7 p-4 sm:p-6 lg:p-8 flex items-stretch"><div class="corner-tick w-full relative min-h-[380px] sm:min-h-[480px] lg:min-h-[620px] bg-[#121418] border border-white/15 overflow-hidden"><div class="absolute inset-0"><picture class="block w-full h-full" style="transform:translate3d(0,-3%,0) scale(1.06)"><source srcset="${heroSrcSet}" sizes="(max-width: 1023px) calc(100vw - 32px), 54vw" type="image/webp" /><img src="${HERO_IMAGE_URL}" width="1376" height="768" loading="eager" decoding="sync" fetchpriority="high" alt="${escapeHtml(slideTitle)}" referrerpolicy="no-referrer" class="w-full h-full object-cover object-center" /></picture></div><div aria-hidden="true" class="absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-[#0A0B0D]/92 via-[#0A0B0D]/42 to-transparent pointer-events-none z-[1]"></div><div class="absolute inset-x-5 sm:inset-x-8 bottom-5 sm:bottom-7 z-10 space-y-5"><div class="flex items-end justify-between gap-4"><div class="space-y-1"><p class="text-[11px] font-mono-num text-[#F0566F] tracking-wide uppercase">${escapeHtml(slideTag)}</p><p class="text-base sm:text-xl font-semibold text-white">${escapeHtml(slideTitle)}</p></div><span class="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-white border-b border-white/45 pb-0.5 whitespace-nowrap shrink-0">${escapeHtml(explore)}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">${barHtml}</div></div></div></div></div></div></section></main></div>`;
+    };
+
+    const rawIndexHtml = fs.readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
+    const homeHtmlFa = rawIndexHtml.replace('<div id="root"></div>', `<div id="root">${buildHomeShell('fa')}</div>`);
+    const homeHtmlEn = rawIndexHtml
+      .replace('<html lang="fa" dir="rtl">', '<html lang="en" dir="ltr">')
+      .replace('<div id="root"></div>', `<div id="root">${buildHomeShell('en')}</div>`);
+    const innerHtml = rawIndexHtml.replace(/<link data-hero-preload="1"[^>]*>\s*/g, '');
+
     app.use((req, res, next) => {
       if (
         (req.method !== 'GET' && req.method !== 'HEAD') ||
@@ -932,7 +1008,14 @@ async function startServer() {
         return;
       }
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(DIST_DIR, 'index.html'));
+      if (req.path === '/') {
+        const cookie = String(req.headers.cookie ?? '');
+        const wantsEn = /(?:^|;\s*)arsenal_locale=en(?:;|$)/.test(cookie);
+        appendVary(res, 'Cookie');
+        res.type('text/html; charset=utf-8').send(wantsEn ? homeHtmlEn : homeHtmlFa);
+        return;
+      }
+      res.type('text/html; charset=utf-8').send(innerHtml);
     });
   }
 

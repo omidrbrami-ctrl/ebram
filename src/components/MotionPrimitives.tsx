@@ -1,15 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  animate,
-  motion,
-  useInView,
-  useMotionValue,
-  useReducedMotion,
-  useScroll,
-  useSpring,
-  useTransform,
-  type HTMLMotionProps,
-} from 'motion/react';
+import { toWebpSrcSet, toWebpUrl } from './ProductVisual';
 
 export const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -20,7 +10,96 @@ export const SPRING_SNAPPY = {
   mass: 0.8,
 };
 
-interface RevealProps extends HTMLMotionProps<'div'> {
+const EASE_CSS = 'cubic-bezier(0.16, 1, 0.3, 1)';
+
+// Shared single IntersectionObserver for all one-shot scroll reveals
+type ObserverCallback = () => void;
+let sharedObserver: IntersectionObserver | null = null;
+const observerCallbacks = new WeakMap<Element, ObserverCallback>();
+
+function observeOnce(el: Element, cb: ObserverCallback): () => void {
+  if (typeof IntersectionObserver === 'undefined') {
+    cb();
+    return () => {};
+  }
+  if (!sharedObserver) {
+    sharedObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const fn = observerCallbacks.get(entry.target);
+            if (fn) {
+              observerCallbacks.delete(entry.target);
+              sharedObserver?.unobserve(entry.target);
+              fn();
+            }
+          }
+        }
+      },
+      { threshold: 0.01 },
+    );
+  }
+  observerCallbacks.set(el, cb);
+  sharedObserver.observe(el);
+  return () => {
+    observerCallbacks.delete(el);
+    sharedObserver?.unobserve(el);
+  };
+}
+
+// Shared passive scroll + rAF dispatcher (zero React re-renders during scroll)
+const scrollListeners = new Set<() => void>();
+let scrollRaf = 0;
+
+function flushScroll() {
+  scrollRaf = 0;
+  for (const fn of scrollListeners) fn();
+}
+
+function handleWindowScroll() {
+  if (!scrollRaf) {
+    scrollRaf = window.requestAnimationFrame(flushScroll);
+  }
+}
+
+export function subscribeScroll(fn: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  if (scrollListeners.size === 0) {
+    window.addEventListener('scroll', handleWindowScroll, { passive: true });
+    window.addEventListener('resize', handleWindowScroll, { passive: true });
+  }
+  scrollListeners.add(fn);
+  return () => {
+    scrollListeners.delete(fn);
+    if (scrollListeners.size === 0) {
+      window.removeEventListener('scroll', handleWindowScroll);
+      window.removeEventListener('resize', handleWindowScroll);
+      if (scrollRaf) {
+        window.cancelAnimationFrame(scrollRaf);
+        scrollRaf = 0;
+      }
+    }
+  };
+}
+
+export function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => setReduced(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  return reduced;
+}
+
+interface RevealProps extends React.HTMLAttributes<HTMLDivElement> {
   children: React.ReactNode;
   delay?: number;
   y?: number;
@@ -29,8 +108,7 @@ interface RevealProps extends HTMLMotionProps<'div'> {
 }
 
 /**
- * Compositor-only scroll reveal that guarantees content is never stuck hidden
- * even on very tall mobile sections (`amount: 'some'`).
+ * Compositor-only scroll reveal backed by a single shared IntersectionObserver.
  */
 export function Reveal({
   children,
@@ -38,30 +116,40 @@ export function Reveal({
   y = 20,
   duration = 0.58,
   className = '',
+  style,
   ...rest
 }: RevealProps) {
-  const reduced = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  const reduced = usePrefersReducedMotion();
+  const [visible, setVisible] = useState(reduced);
 
-  if (reduced) {
-    return <div className={className}>{children}</div>;
-  }
+  useEffect(() => {
+    if (reduced || visible || !ref.current) return;
+    return observeOnce(ref.current, () => setVisible(true));
+  }, [reduced, visible]);
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 'some' }}
-      transition={{ duration, delay, ease: EASE_OUT_EXPO }}
+    <div
+      ref={ref}
       className={className}
+      style={{
+        opacity: visible ? 1 : 0,
+        transform: visible ? 'translate3d(0, 0, 0)' : `translate3d(0, ${y}px, 0)`,
+        transition: reduced
+          ? undefined
+          : `opacity ${duration}s ${EASE_CSS} ${delay}s, transform ${duration}s ${EASE_CSS} ${delay}s`,
+        ...style,
+      }}
       {...rest}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }
 
 /**
- * Upward masked editorial headline reveal (Apple / luxury flagship feel).
+ * Upward masked editorial headline reveal.
+ * Renders immediately visible when `onMount` is true so above-the-fold LCP is never delayed.
  */
 export function MaskText({
   children,
@@ -74,27 +162,41 @@ export function MaskText({
   className?: string;
   onMount?: boolean;
 }) {
-  const reduced = useReducedMotion();
-  if (reduced) return <div className={className}>{children}</div>;
+  const ref = useRef<HTMLDivElement>(null);
+  const reduced = usePrefersReducedMotion();
+  const [visible, setVisible] = useState(reduced || onMount);
+
+  useEffect(() => {
+    if (onMount || reduced || visible || !ref.current) return;
+    return observeOnce(ref.current, () => setVisible(true));
+  }, [onMount, reduced, visible]);
+
+  if (reduced || onMount) {
+    return (
+      <div className={className}>
+        {children}
+      </div>
+    );
+  }
 
   return (
-    <div className="overflow-hidden">
-      <motion.div
-        initial={onMount ? { y: '36%', opacity: 1 } : { y: '104%', opacity: 0.01 }}
-        {...(onMount
-          ? { animate: { y: '0%', opacity: 1 } }
-          : { whileInView: { y: '0%', opacity: 1 }, viewport: { once: true, amount: 'some' } })}
-        transition={{ duration: onMount ? 0.48 : 0.78, delay, ease: EASE_OUT_EXPO }}
+    <div ref={ref} className="overflow-hidden">
+      <div
         className={className}
+        style={{
+          opacity: visible ? 1 : 0.01,
+          transform: visible ? 'translate3d(0, 0, 0)' : 'translate3d(0, 100%, 0)',
+          transition: `opacity 0.72s ${EASE_CSS} ${delay}s, transform 0.72s ${EASE_CSS} ${delay}s`,
+        }}
       >
         {children}
-      </motion.div>
+      </div>
     </div>
   );
 }
 
 /**
- * Subtle spring-physics magnetic pull wrapper for flagship primary buttons.
+ * Subtle magnetic pull wrapper for primary buttons using direct DOM transforms.
  */
 export function MagneticButton({
   children,
@@ -106,43 +208,36 @@ export function MagneticButton({
   strength?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion();
-  const rawX = useMotionValue(0);
-  const rawY = useMotionValue(0);
-  const x = useSpring(rawX, { stiffness: 320, damping: 24, mass: 0.5 });
-  const y = useSpring(rawY, { stiffness: 320, damping: 24, mass: 0.5 });
+  const reduced = usePrefersReducedMotion();
 
   if (reduced) return <div className={`inline-block ${className}`}>{children}</div>;
 
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || !ref.current) return;
     const rect = ref.current.getBoundingClientRect();
-    const dx = e.clientX - (rect.left + rect.width / 2);
-    const dy = e.clientY - (rect.top + rect.height / 2);
-    rawX.set(Math.max(-8, Math.min(8, dx * strength)));
-    rawY.set(Math.max(-6, Math.min(6, dy * strength)));
+    const dx = Math.max(-8, Math.min(8, (e.clientX - (rect.left + rect.width / 2)) * strength));
+    const dy = Math.max(-6, Math.min(6, (e.clientY - (rect.top + rect.height / 2)) * strength));
+    ref.current.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
   };
 
   const onLeave = () => {
-    rawX.set(0);
-    rawY.set(0);
+    if (ref.current) ref.current.style.transform = 'translate3d(0, 0, 0)';
   };
 
   return (
-    <motion.div
+    <div
       ref={ref}
-      style={{ x, y }}
       onPointerMove={onMove}
       onPointerLeave={onLeave}
-      className={`inline-block ${className}`}
+      className={`inline-block transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${className}`}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }
 
 /**
- * Scroll-linked vertical parallax image band (compositor-only transform).
+ * Scroll-linked vertical parallax image band driven by shared rAF scroll listener.
  */
 export function ParallaxMedia({
   src,
@@ -158,24 +253,43 @@ export function ParallaxMedia({
   children?: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion();
-  const { scrollYProgress } = useScroll({
-    target: ref,
-    offset: ['start end', 'end start'],
-  });
-  const y = useTransform(scrollYProgress, [0, 1], ['-9%', '9%']);
-  const scale = useTransform(scrollYProgress, [0, 0.5, 1], [1.14, 1.09, 1.14]);
+  const picRef = useRef<HTMLElement>(null);
+  const reduced = usePrefersReducedMotion();
 
-  const webpSrc =
-    src.startsWith('/src/assets/images/') && src.endsWith('.jpg') ? `${src.slice(0, -4)}.webp` : null;
+  useEffect(() => {
+    if (reduced) return;
+    const update = () => {
+      const el = ref.current;
+      const pic = picRef.current;
+      if (!el || !pic) return;
+      const rect = el.getBoundingClientRect();
+      const vh = window.innerHeight || 1;
+      if (rect.bottom < 0 || rect.top > vh) return;
+      const progress = Math.max(0, Math.min(1, (vh - rect.top) / (vh + rect.height)));
+      const yPct = -9 + progress * 18;
+      const scale = 1.14 - Math.sin(progress * Math.PI) * 0.05;
+      pic.style.transform = `translate3d(0, ${yPct.toFixed(2)}%, 0) scale(${scale.toFixed(3)})`;
+    };
+    return subscribeScroll(update);
+  }, [reduced]);
+
+  const webpSrcSet = toWebpSrcSet(src);
+  const webpSrc = toWebpUrl(src);
 
   return (
     <div ref={ref} className={`relative overflow-hidden ${className}`}>
-      <motion.picture
-        style={reduced ? undefined : { y, scale }}
+      <picture
+        ref={picRef}
         className="block w-full h-full will-change-transform"
+        style={reduced ? undefined : { transform: 'scale(1.12)' }}
       >
-        {webpSrc && <source srcSet={webpSrc} type="image/webp" />}
+        {(webpSrcSet || webpSrc) && (
+          <source
+            srcSet={webpSrcSet ?? webpSrc!}
+            sizes={webpSrcSet ? '100vw' : undefined}
+            type="image/webp"
+          />
+        )}
         <img
           src={src}
           alt={alt}
@@ -186,7 +300,7 @@ export function ParallaxMedia({
           referrerPolicy="no-referrer"
           className={`w-full h-full object-cover object-center ${imgClassName}`}
         />
-      </motion.picture>
+      </picture>
       {children}
     </div>
   );
@@ -229,29 +343,12 @@ export function KineticMarquee({
 export function StaggerGroup({
   children,
   className = '',
-  stagger = 0.055,
 }: {
   children: React.ReactNode;
   className?: string;
   stagger?: number;
 }) {
-  const reduced = useReducedMotion();
-  if (reduced) return <div className={className}>{children}</div>;
-
-  return (
-    <motion.div
-      initial="hidden"
-      whileInView="visible"
-      viewport={{ once: true, amount: 'some' }}
-      variants={{
-        hidden: {},
-        visible: { transition: { staggerChildren: stagger } },
-      }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 export function StaggerItem({
@@ -261,30 +358,15 @@ export function StaggerItem({
   children: React.ReactNode;
   className?: string;
 }) {
-  const reduced = useReducedMotion();
-  if (reduced) return <div className={className}>{children}</div>;
-
   return (
-    <motion.div
-      variants={{
-        hidden: { opacity: 0, y: 16 },
-        visible: {
-          opacity: 1,
-          y: 0,
-          transition: { duration: 0.48, ease: EASE_OUT_EXPO },
-        },
-      }}
-      className={className}
-    >
+    <Reveal y={16} duration={0.48} className={className}>
       {children}
-    </motion.div>
+    </Reveal>
   );
 }
 
 /**
- * Pointer-tracking hairline spotlight container.
- * Updates CSS custom properties directly on the DOM node for 60fps hover glow
- * with zero React re-renders.
+ * Pointer-tracking hairline spotlight container (zero React re-renders).
  */
 export function SpotlightBox({
   children,
@@ -319,18 +401,25 @@ export function SpotlightBox({
  * Razor-thin 2px crimson scroll progress line anchored at the bottom edge of the header.
  */
 export function ScrollProgressRule() {
-  const { scrollYProgress } = useScroll();
-  const scaleX = useSpring(scrollYProgress, {
-    stiffness: 280,
-    damping: 34,
-    restDelta: 0.001,
-  });
+  const barRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const update = () => {
+      const bar = barRef.current;
+      if (!bar) return;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const ratio = max > 0 ? Math.max(0, Math.min(1, window.scrollY / max)) : 0;
+      bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    };
+    return subscribeScroll(update);
+  }, []);
 
   return (
-    <motion.div
+    <div
+      ref={barRef}
       aria-hidden="true"
-      style={{ scaleX }}
-      className="h-[2px] w-full bg-[#C8102E] origin-left rtl:origin-right pointer-events-none"
+      style={{ transform: 'scaleX(0)' }}
+      className="h-[2px] w-full bg-[#C8102E] origin-left rtl:origin-right pointer-events-none transition-transform duration-100 ease-out"
     />
   );
 }
@@ -349,29 +438,9 @@ export function AnimatedNumber({
   prefix?: string;
   suffix?: string;
 }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const inView = useInView(ref, { once: true, amount: 'some' });
-  const reduced = useReducedMotion();
-  const [display, setDisplay] = useState(value);
-
-  useEffect(() => {
-    if (!inView || reduced || value <= 0) {
-      setDisplay(value);
-      return;
-    }
-    const startFrom = Math.max(1, Math.round(value * 0.72));
-    const controls = animate(startFrom, value, {
-      duration: 0.72,
-      ease: EASE_OUT_EXPO,
-      onUpdate: (latest) => setDisplay(Math.round(latest)),
-    });
-    return () => controls.stop();
-  }, [inView, reduced, value]);
-
-  const formatted = new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US').format(display);
-
+  const formatted = new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US').format(value);
   return (
-    <span ref={ref} className="font-mono-num">
+    <span className="font-mono-num">
       {prefix}
       {formatted}
       {suffix}

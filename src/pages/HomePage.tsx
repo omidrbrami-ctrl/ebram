@@ -10,9 +10,6 @@ import {
   Search,
   ShoppingBag,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import {
@@ -25,17 +22,17 @@ import {
 import type { CategoryId, CmsHomepageData, InventoryRecord, Product } from '../types/commerce';
 import {
   AnimatedNumber,
-  EASE_OUT_EXPO,
   KineticMarquee,
   MagneticButton,
   MaskText,
   ParallaxMedia,
   Reveal,
-  SPRING_SNAPPY,
   SpotlightBox,
+  subscribeScroll,
+  usePrefersReducedMotion,
 } from '../components/MotionPrimitives';
 import { ProductCard } from '../components/ProductCard';
-import { ProductVisual, toWebpUrl } from '../components/ProductVisual';
+import { ProductVisual, toWebpSrcSet, toWebpUrl } from '../components/ProductVisual';
 import { SeoHead } from '../components/SeoHead';
 
 const SPOTLIGHT_IDS = [
@@ -82,7 +79,8 @@ function HeroSection({
   t: (en: string, fa: string) => string;
 }) {
   const heroRef = useRef<HTMLElement>(null);
-  const reduced = useReducedMotion();
+  const heroPicRef = useRef<HTMLElement>(null);
+  const reduced = usePrefersReducedMotion();
   const [slideIdx, setSlideIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const hasSwitchedRef = useRef(false);
@@ -138,12 +136,21 @@ function HeroSection({
     return () => window.clearInterval(timer);
   }, [reduced, paused, slides.length]);
 
-  const { scrollYProgress } = useScroll({
-    target: heroRef,
-    offset: ['start start', 'end start'],
-  });
-  const heroImgY = useTransform(scrollYProgress, [0, 1], ['-3%', '8%']);
-  const heroImgScale = useTransform(scrollYProgress, [0, 1], [1.06, 1.15]);
+  useEffect(() => {
+    if (reduced) return;
+    const update = () => {
+      const section = heroRef.current;
+      const pic = heroPicRef.current;
+      if (!section || !pic) return;
+      const h = section.offsetHeight || 1;
+      const progress = Math.max(0, Math.min(1, window.scrollY / h));
+      const yPct = -3 + progress * 11;
+      const scale = 1.06 + progress * 0.09;
+      pic.style.transform = `translate3d(0, ${yPct.toFixed(2)}%, 0) scale(${scale.toFixed(3)})`;
+    };
+    return subscribeScroll(update);
+  }, [reduced, slideIdx]);
+
   const DirArrow = isRtl ? ArrowLeft : ArrowRight;
   const activeSlide = slides[slideIdx];
 
@@ -162,16 +169,11 @@ function HeroSection({
           {/* Monumental editorial copy column */}
           <div className="lg:col-span-5 px-5 sm:px-8 lg:px-11 py-12 sm:py-16 lg:py-20 flex flex-col justify-between gap-12 border-b lg:border-b-0 lg:border-e border-white/10">
             <div className="space-y-7">
-              <motion.p
-                initial={reduced ? false : { opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
-                className="text-xs font-medium text-[#F0566F] tracking-[0.14em] uppercase"
-              >
+              <p className="text-xs font-medium text-[#F0566F] tracking-[0.14em] uppercase">
                 {t('North London · Tehran · Season 26', 'شمال لندن · تهران · کلکسیون فصل ۲۶')}
-              </motion.p>
+              </p>
 
-              <MaskText onMount delay={0.05}>
+              <MaskText onMount>
                 <h1
                   className={`font-display text-[clamp(2.85rem,5.2vw,5.25rem)] font-bold text-white text-balance ${
                     locale === 'fa' ? 'leading-[1.15]' : 'leading-[0.94] tracking-[-0.015em] uppercase'
@@ -181,21 +183,11 @@ function HeroSection({
                 </h1>
               </MaskText>
 
-              <motion.p
-                initial={reduced ? false : { opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.58, delay: 0.16, ease: EASE_OUT_EXPO }}
-                className="text-sm md:text-base text-[#B8BCC4] leading-relaxed max-w-md"
-              >
+              <p className="text-sm md:text-base text-[#B8BCC4] leading-relaxed max-w-md">
                 {locale === 'fa' ? cms.heroSubtitleFa : cms.heroSubtitleEn}
-              </motion.p>
+              </p>
 
-              <motion.div
-                initial={reduced ? false : { opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.55, delay: 0.24, ease: EASE_OUT_EXPO }}
-                className="pt-2 flex flex-wrap items-center gap-3"
-              >
+              <div className="pt-2 flex flex-wrap items-center gap-3">
                 <MagneticButton>
                   <button
                     type="button"
@@ -215,14 +207,10 @@ function HeroSection({
                   <MessageSquare className="w-4 h-4 text-[#F0566F]" />
                   <span>{t('Ask Stylist', 'دستیار خرید')}</span>
                 </button>
-              </motion.div>
+              </div>
             </div>
 
-            <motion.div
-              initial={reduced ? false : { opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.55, delay: 0.34, ease: EASE_OUT_EXPO }}
-            >
+            <div>
               <button
                 type="button"
                 onClick={onOpenSearch}
@@ -244,7 +232,7 @@ function HeroSection({
                   ⌘K
                 </kbd>
               </button>
-            </motion.div>
+            </div>
           </div>
 
           {/* Cinematic 4-slide interactive stage */}
@@ -258,39 +246,38 @@ function HeroSection({
                 onMouseEnter={() => setPaused(true)}
                 onMouseLeave={() => setPaused(false)}
               >
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={activeSlide.id}
-                    initial={
-                      reduced || !hasSwitchedRef.current ? false : { opacity: 0.25, scale: 1.06 }
-                    }
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={reduced ? undefined : { opacity: 0.15 }}
-                    transition={{ duration: 0.72, ease: EASE_OUT_EXPO }}
-                    className="absolute inset-0 cursor-pointer"
-                    onClick={() => onNavigate(activeSlide.to)}
+                <div
+                  key={activeSlide.id}
+                  className={`absolute inset-0 cursor-pointer ${
+                    !reduced && hasSwitchedRef.current ? 'ars-hero-slide' : ''
+                  }`}
+                  onClick={() => onNavigate(activeSlide.to)}
+                >
+                  <picture
+                    ref={heroPicRef}
+                    style={reduced ? undefined : { transform: 'translate3d(0, -3%, 0) scale(1.06)' }}
+                    className="block w-full h-full will-change-transform"
                   >
-                    <motion.picture
-                      style={reduced ? undefined : { y: heroImgY, scale: heroImgScale }}
-                      className="block w-full h-full will-change-transform"
-                    >
-                      {toWebpUrl(activeSlide.image) && (
-                        <source srcSet={toWebpUrl(activeSlide.image)!} type="image/webp" />
-                      )}
-                      <img
-                        src={activeSlide.image}
-                        width={1376}
-                        height={768}
-                        loading="eager"
-                        decoding={slideIdx === 0 ? 'sync' : 'async'}
-                        fetchPriority={slideIdx === 0 ? 'high' : 'auto'}
-                        alt={locale === 'fa' ? activeSlide.titleFa : activeSlide.titleEn}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover object-center"
+                    {(toWebpSrcSet(activeSlide.image) || toWebpUrl(activeSlide.image)) && (
+                      <source
+                        srcSet={toWebpSrcSet(activeSlide.image) ?? toWebpUrl(activeSlide.image)!}
+                        sizes="(max-width: 1023px) calc(100vw - 32px), 54vw"
+                        type="image/webp"
                       />
-                    </motion.picture>
-                  </motion.div>
-                </AnimatePresence>
+                    )}
+                    <img
+                      src={activeSlide.image}
+                      width={1376}
+                      height={768}
+                      loading="eager"
+                      decoding={slideIdx === 0 ? 'sync' : 'async'}
+                      fetchPriority={slideIdx === 0 ? 'high' : 'auto'}
+                      alt={locale === 'fa' ? activeSlide.titleFa : activeSlide.titleEn}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                  </picture>
+                </div>
 
                 <div
                   aria-hidden="true"
@@ -334,15 +321,16 @@ function HeroSection({
                         >
                           <div className="h-[2px] w-full bg-white/22 overflow-hidden">
                             {active ? (
-                              <motion.div
+                              <div
                                 key={`${slideIdx}-${paused}`}
-                                initial={{ scaleX: 0 }}
-                                animate={{ scaleX: 1 }}
-                                transition={{
-                                  duration: reduced || paused ? 0 : 6.2,
-                                  ease: 'linear',
-                                }}
-                                className="h-full w-full bg-[#C8102E] origin-left rtl:origin-right"
+                                style={
+                                  reduced || paused
+                                    ? { transform: 'scaleX(1)' }
+                                    : { animationDuration: '6.2s' }
+                                }
+                                className={`h-full w-full bg-[#C8102E] origin-left rtl:origin-right ${
+                                  reduced || paused ? '' : 'ars-progress-x'
+                                }`}
                               />
                             ) : (
                               <div className="h-full w-0 group-hover:w-full bg-white/55 transition-all duration-300" />
@@ -715,7 +703,7 @@ export function HomePage() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
 
-  const reduced = useReducedMotion();
+  const reduced = usePrefersReducedMotion();
   const DirArrow = isRtl ? ArrowLeft : ArrowRight;
 
   const displayedProducts = useMemo(() => {
@@ -825,6 +813,10 @@ export function HomePage() {
         pushToast({ tone: 'danger', message: t('Please enter a valid email address.', 'لطفاً یک ایمیل معتبر وارد کنید.') });
         return;
       }
+      const [{ doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
+        import('firebase/firestore'),
+        import('../firebase/config'),
+      ]);
       await setDoc(doc(db, 'newsletter', id), {
         email: clean,
         locale,
@@ -905,7 +897,7 @@ export function HomePage() {
 
           if (sec.id === 'featured') {
             return (
-              <section key="featured" className="bg-editorial-band relative border-b border-[#E2E2DC] overflow-hidden">
+              <section key="featured" className="cv-auto bg-editorial-band relative border-b border-[#E2E2DC] overflow-hidden">
                 <div aria-hidden="true" className="absolute inset-0 paper-grain pointer-events-none" />
                 <div className="relative z-10 max-w-[1440px] mx-auto border-x border-[#E2E2DC] px-4 sm:px-8 lg:px-10 py-18 md:py-26">
                   <Reveal className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-9 border-b border-[#E3E3DF]">
@@ -942,11 +934,7 @@ export function HomePage() {
                               }`}
                             >
                               {isActive && (
-                                <motion.span
-                                  layoutId="featured-tab-pill"
-                                  transition={SPRING_SNAPPY}
-                                  className="absolute inset-0 bg-[#111214]"
-                                />
+                                <span className="absolute inset-0 bg-[#111214]" />
                               )}
                               <span className="relative z-10">
                                 {locale === 'fa' ? tab.labelFa : tab.labelEn}
@@ -978,20 +966,16 @@ export function HomePage() {
                       ))}
                     </div>
                   ) : (
-                    <AnimatePresence mode="wait">
-                      <motion.div
-                        key={activeTab}
-                        initial={reduced ? false : { opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={reduced ? undefined : { opacity: 0, y: -8 }}
-                        transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
-                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-14 pt-12"
-                      >
-                        {displayedProducts.map((product) => (
-                          <ProductCard key={product.id} product={product} />
-                        ))}
-                      </motion.div>
-                    </AnimatePresence>
+                    <div
+                      key={activeTab}
+                      className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-14 pt-12 ${
+                        reduced ? '' : 'ars-fade-in'
+                      }`}
+                    >
+                      {displayedProducts.map((product) => (
+                        <ProductCard key={product.id} product={product} />
+                      ))}
+                    </div>
                   )}
                 </div>
               </section>
@@ -1003,7 +987,7 @@ export function HomePage() {
               <section
                 key="campaign"
                 id="arsenal-spotlight"
-                className="obsidian-stage relative text-white overflow-hidden border-b border-white/10"
+                className="cv-auto obsidian-stage relative text-white overflow-hidden border-b border-white/10"
               >
                 <div aria-hidden="true" className="absolute inset-0 bg-grid-dark opacity-80 pointer-events-none" />
                 <div aria-hidden="true" className="absolute inset-0 editorial-grain pointer-events-none" />
@@ -1050,11 +1034,7 @@ export function HomePage() {
                                 }`}
                               >
                                 {selected && (
-                                  <motion.span
-                                    layoutId="showcase-active-rail"
-                                    transition={SPRING_SNAPPY}
-                                    className="absolute inset-y-0 start-0 w-[3px] bg-[#C8102E]"
-                                  />
+                                  <span className="absolute inset-y-0 start-0 w-[3px] bg-[#C8102E]" />
                                 )}
                                 <div className="flex items-start justify-between gap-4 w-full">
                                   <div className="space-y-1 min-w-0">
@@ -1117,24 +1097,19 @@ export function HomePage() {
                       {/* Studio Photography Showcase */}
                       <div className="lg:col-span-8 p-4 sm:p-6 lg:p-8 flex items-stretch">
                         <div className="corner-tick relative w-full min-h-[420px] sm:min-h-[520px] lg:min-h-[580px] border border-white/15 bg-[#0B0C0F] overflow-hidden">
-                          <AnimatePresence mode="wait">
-                            <motion.div
-                              key={activeShowcase.id}
-                              initial={reduced ? false : { opacity: 0, scale: 1.02 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              exit={reduced ? undefined : { opacity: 0 }}
-                              transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-                              className="w-full h-full"
-                            >
-                              <ProductVisual
-                                imageUrl={activeShowcase.imageUrl}
-                                plateKey={activeShowcase.plateKey}
-                                alt={locale === 'fa' ? activeShowcase.titleFa : activeShowcase.titleEn}
-                                aspectClass="w-full h-full min-h-[420px] sm:min-h-[520px] lg:min-h-[580px]"
-                                className="h-full"
-                              />
-                            </motion.div>
-                          </AnimatePresence>
+                          <div
+                            key={activeShowcase.id}
+                            className={`w-full h-full ${reduced ? '' : 'ars-fade-in'}`}
+                          >
+                            <ProductVisual
+                              imageUrl={activeShowcase.imageUrl}
+                              plateKey={activeShowcase.plateKey}
+                              alt={locale === 'fa' ? activeShowcase.titleFa : activeShowcase.titleEn}
+                              aspectClass="w-full h-full min-h-[420px] sm:min-h-[520px] lg:min-h-[580px]"
+                              sizes="(max-width: 1023px) 100vw, 62vw"
+                              className="h-full"
+                            />
+                          </div>
                           <div
                             aria-hidden="true"
                             className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#0A0B0D]/85 via-[#0A0B0D]/30 to-transparent pointer-events-none"
@@ -1249,9 +1224,10 @@ export function HomePage() {
                             className={`group relative overflow-hidden bg-[#121418] text-start flex flex-col justify-between p-6 sm:p-8 ${spanClass}`}
                           >
                             <picture className="block absolute inset-0 w-full h-full">
-                              {toWebpUrl(CATEGORY_IMAGES[cat.id]) && (
+                              {(toWebpSrcSet(CATEGORY_IMAGES[cat.id]) || toWebpUrl(CATEGORY_IMAGES[cat.id])) && (
                                 <source
-                                  srcSet={toWebpUrl(CATEGORY_IMAGES[cat.id])!}
+                                  srcSet={toWebpSrcSet(CATEGORY_IMAGES[cat.id]) ?? toWebpUrl(CATEGORY_IMAGES[cat.id])!}
+                                  sizes="(max-width: 640px) 100vw, 50vw"
                                   type="image/webp"
                                 />
                               )}
@@ -1386,7 +1362,7 @@ export function HomePage() {
                   </div>
                 </ParallaxMedia>
 
-                <div className="relative z-10 max-w-[1440px] mx-auto border-x border-[#E2E2DC] bg-[#FAF9F6]/90 backdrop-blur-[2px]">
+                <div className="relative z-10 max-w-[1440px] mx-auto border-x border-[#E2E2DC] bg-[#FAF9F6]/95">
                   <div className="grid grid-cols-1 lg:grid-cols-12">
                     <Reveal className="lg:col-span-5 px-5 sm:px-8 lg:px-10 py-14 md:py-20 space-y-5 border-b lg:border-b-0 lg:border-e border-[#E3E3DF]">
                       <p className="text-xs font-medium text-[#C8102E]">

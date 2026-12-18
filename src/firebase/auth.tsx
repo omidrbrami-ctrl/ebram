@@ -1,31 +1,47 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  getRedirectResult,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut as firebaseSignOut,
-  type User,
-} from 'firebase/auth';
-import {
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import {
-  BOOTSTRAP_ADMIN_EMAIL,
-  OperationType,
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-} from './config';
+import type { User } from 'firebase/auth';
+import { BOOTSTRAP_ADMIN_EMAIL, OperationType } from './errors';
 import { useI18n } from '../i18n';
 import type { StaffRole, UserProfile } from '../types/commerce';
 
 const REDIRECT_FLAG = 'arsenal_auth_redirect_pending';
+const SESSION_HINT_KEY = 'arsenal_has_session_v1';
+
+const EAGER_AUTH_PREFIXES = ['/account', '/console', '/checkout', '/vendors', '/support'];
+
+type FirebaseRuntime = {
+  cfg: typeof import('./config');
+  fbAuth: typeof import('firebase/auth');
+  fbStore: typeof import('firebase/firestore');
+};
+
+let runtimePromise: Promise<FirebaseRuntime> | null = null;
+
+function loadFirebaseRuntime(): Promise<FirebaseRuntime> {
+  if (!runtimePromise) {
+    runtimePromise = Promise.all([
+      import('./config'),
+      import('firebase/auth'),
+      import('firebase/firestore'),
+    ]).then(([cfg, fbAuth, fbStore]) => ({ cfg, fbAuth, fbStore }));
+  }
+  return runtimePromise;
+}
+
+function shouldBootAuthImmediately(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname || '/';
+  if (EAGER_AUTH_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`))) {
+    return true;
+  }
+  try {
+    if (window.sessionStorage.getItem(REDIRECT_FLAG) === '1') return true;
+    if (window.localStorage.getItem(SESSION_HINT_KEY) === '1') return true;
+  } catch {
+    // ignore restricted storage
+  }
+  return false;
+}
 
 function isTopLevelWindow(): boolean {
   try {
@@ -82,40 +98,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authErrorState, setAuthErrorState] = useState<AuthErrorState | null>(null);
   const signingInRef = useRef(false);
   const loadSeqRef = useRef(0);
+  const runtimeRef = useRef<FirebaseRuntime | null>(null);
 
-  const loadUserRecords = useCallback(async (fbUser: User) => {
+  const loadUserRecords = useCallback(async (fbUser: User, rt?: FirebaseRuntime) => {
     const seq = ++loadSeqRef.current;
-    const userRef = doc(db, 'users', fbUser.uid);
+    const { cfg, fbStore } = rt ?? (await loadFirebaseRuntime());
+    const userRef = fbStore.doc(cfg.db, 'users', fbUser.uid);
     let loadedProfile: UserProfile | null = null;
     try {
-      const snap = await getDoc(userRef);
+      const snap = await fbStore.getDoc(userRef);
       if (snap.exists()) {
         loadedProfile = snap.data() as UserProfile;
       } else if (fbUser.email && fbUser.emailVerified) {
-        const fresh: Omit<UserProfile, 'createdAt' | 'updatedAt'> & {
-          createdAt: ReturnType<typeof serverTimestamp>;
-          updatedAt: ReturnType<typeof serverTimestamp>;
-        } = {
+        const fresh = {
           uid: fbUser.uid,
           email: fbUser.email,
           displayName: (fbUser.displayName || fbUser.email.split('@')[0] || 'Customer').slice(0, 120),
-          role: 'customer',
+          role: 'customer' as const,
           locale: (() => {
             try {
-              return window.localStorage.getItem('arsenal_locale_v1') === 'en' ? 'en' : 'fa';
+              return window.localStorage.getItem('arsenal_locale_v1') === 'en' ? ('en' as const) : ('fa' as const);
             } catch {
-              return 'fa';
+              return 'fa' as const;
             }
           })(),
-          currency: 'USD',
+          currency: 'USD' as const,
           loyaltyPoints: 0,
           storeCreditCents: 0,
           marketingOptIn: false,
           twoFactorEnabled: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          createdAt: fbStore.serverTimestamp(),
+          updatedAt: fbStore.serverTimestamp(),
         };
-        await setDoc(userRef, fresh);
+        await fbStore.setDoc(userRef, fresh);
         loadedProfile = { ...fresh, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
       }
     } catch (err) {
@@ -127,7 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       resolvedRole = 'super_admin';
     } else {
       try {
-        const adminSnap = await getDoc(doc(db, 'admins', fbUser.uid));
+        const adminSnap = await fbStore.getDoc(fbStore.doc(cfg.db, 'admins', fbUser.uid));
         if (adminSnap.exists()) {
           resolvedRole = (adminSnap.data()?.role as StaffRole) ?? null;
         }
@@ -143,79 +158,144 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const readyFallback = window.setTimeout(() => {
-      if (active) setAuthReady(true);
-    }, 5000);
+    let started = false;
+    let unsub: (() => void) | null = null;
+    let readyFallback: number | null = null;
+    let deferTimer: number | null = null;
 
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (!active) return;
-      setUser(fbUser);
-      if (fbUser) {
-        setAuthErrorState(null);
-        if (fbUser.email === BOOTSTRAP_ADMIN_EMAIL && fbUser.emailVerified) {
-          setStaffRole('super_admin');
-        }
-        await Promise.race([
-          loadUserRecords(fbUser),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 4500)),
-        ]);
-      } else {
-        loadSeqRef.current += 1;
-        setProfile(null);
-        setStaffRole(null);
+    const cleanupTriggers = () => {
+      window.removeEventListener('pointerdown', startBoot);
+      window.removeEventListener('keydown', startBoot);
+      window.removeEventListener('touchstart', startBoot);
+      window.removeEventListener('scroll', startBoot);
+      window.removeEventListener('popstate', startBoot);
+      window.removeEventListener('load', scheduleAfterLoad);
+      if (deferTimer !== null) {
+        window.clearTimeout(deferTimer);
+        deferTimer = null;
       }
-      if (active) {
-        window.clearTimeout(readyFallback);
-        setAuthReady(true);
-      }
-    });
+    };
 
-    if (isTopLevelWindow()) {
-      let hadPendingRedirect = false;
-      try {
-        hadPendingRedirect = window.sessionStorage.getItem(REDIRECT_FLAG) === '1';
-      } catch {
-        hadPendingRedirect = false;
-      }
+    const startBoot = () => {
+      if (started || !active) return;
+      started = true;
+      cleanupTriggers();
 
-      if (hadPendingRedirect) {
-        void getRedirectResult(auth)
-          .then(async (result) => {
-            try {
-              window.sessionStorage.removeItem(REDIRECT_FLAG);
-            } catch {
-              // Ignore storage cleanup failures
-            }
+      readyFallback = window.setTimeout(() => {
+        if (active) setAuthReady(true);
+      }, 5000);
+
+      void loadFirebaseRuntime()
+        .then((rt) => {
+          if (!active) return;
+          runtimeRef.current = rt;
+          const { cfg, fbAuth } = rt;
+
+          unsub = fbAuth.onAuthStateChanged(cfg.auth, async (fbUser) => {
             if (!active) return;
-            if (result?.user) {
+            setUser(fbUser);
+            try {
+              if (fbUser) window.localStorage.setItem(SESSION_HINT_KEY, '1');
+              else window.localStorage.removeItem(SESSION_HINT_KEY);
+            } catch {
+              // ignore storage errors
+            }
+            if (fbUser) {
               setAuthErrorState(null);
-              return;
+              if (fbUser.email === BOOTSTRAP_ADMIN_EMAIL && fbUser.emailVerified) {
+                setStaffRole('super_admin');
+              }
+              await Promise.race([
+                loadUserRecords(fbUser, rt),
+                new Promise<void>((resolve) => window.setTimeout(resolve, 4500)),
+              ]);
+            } else {
+              loadSeqRef.current += 1;
+              setProfile(null);
+              setStaffRole(null);
             }
-            await auth.authStateReady();
-            if (active && !auth.currentUser) {
-              setAuthErrorState({ code: 'auth/redirect-cancelled', reason: 'redirect_lost' });
-            }
-          })
-          .catch((err) => {
-            try {
-              window.sessionStorage.removeItem(REDIRECT_FLAG);
-            } catch {
-              // Ignore storage cleanup failures
-            }
-            if (!active) return;
-            const code = extractAuthErrorCode(err);
-            console.error('Google redirect sign-in error:', code, err);
-            if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-              setAuthErrorState({ code });
+            if (active) {
+              if (readyFallback !== null) window.clearTimeout(readyFallback);
+              setAuthReady(true);
             }
           });
+
+          if (isTopLevelWindow()) {
+            let hadPendingRedirect = false;
+            try {
+              hadPendingRedirect = window.sessionStorage.getItem(REDIRECT_FLAG) === '1';
+            } catch {
+              hadPendingRedirect = false;
+            }
+
+            if (hadPendingRedirect) {
+              void fbAuth
+                .getRedirectResult(cfg.auth)
+                .then(async (result) => {
+                  try {
+                    window.sessionStorage.removeItem(REDIRECT_FLAG);
+                  } catch {
+                    // ignore cleanup failures
+                  }
+                  if (!active) return;
+                  if (result?.user) {
+                    setAuthErrorState(null);
+                    return;
+                  }
+                  await cfg.auth.authStateReady();
+                  if (active && !cfg.auth.currentUser) {
+                    setAuthErrorState({ code: 'auth/redirect-cancelled', reason: 'redirect_lost' });
+                  }
+                })
+                .catch((err) => {
+                  try {
+                    window.sessionStorage.removeItem(REDIRECT_FLAG);
+                  } catch {
+                    // ignore cleanup failures
+                  }
+                  if (!active) return;
+                  const code = extractAuthErrorCode(err);
+                  console.error('Google redirect sign-in error:', code, err);
+                  if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+                    setAuthErrorState({ code });
+                  }
+                });
+            }
+          }
+        })
+        .catch(() => {
+          if (active) {
+            if (readyFallback !== null) window.clearTimeout(readyFallback);
+            setAuthReady(true);
+          }
+        });
+    };
+
+    const scheduleAfterLoad = () => {
+      if (started || deferTimer !== null) return;
+      deferTimer = window.setTimeout(startBoot, 5500);
+    };
+
+    if (shouldBootAuthImmediately()) {
+      startBoot();
+    } else {
+      window.addEventListener('pointerdown', startBoot, { passive: true, once: true });
+      window.addEventListener('keydown', startBoot, { passive: true, once: true });
+      window.addEventListener('touchstart', startBoot, { passive: true, once: true });
+      window.addEventListener('scroll', startBoot, { passive: true, once: true });
+      window.addEventListener('popstate', startBoot, { passive: true, once: true });
+      if (document.readyState === 'complete') {
+        scheduleAfterLoad();
+      } else {
+        window.addEventListener('load', scheduleAfterLoad, { once: true });
       }
     }
 
     return () => {
       active = false;
-      window.clearTimeout(readyFallback);
-      unsub();
+      cleanupTriggers();
+      if (readyFallback !== null) window.clearTimeout(readyFallback);
+      if (unsub) unsub();
     };
   }, [loadUserRecords]);
 
@@ -226,7 +306,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthErrorState(null);
     let redirecting = false;
     try {
-      await signInWithPopup(auth, googleProvider);
+      const rt = runtimeRef.current ?? (await loadFirebaseRuntime());
+      runtimeRef.current = rt;
+      await rt.fbAuth.signInWithPopup(rt.cfg.auth, rt.cfg.googleProvider);
     } catch (err) {
       const code = extractAuthErrorCode(err);
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -237,20 +319,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isTopLevelWindow()
       ) {
         try {
+          const rt = runtimeRef.current ?? (await loadFirebaseRuntime());
+          runtimeRef.current = rt;
           try {
             window.sessionStorage.setItem(REDIRECT_FLAG, '1');
           } catch {
-            // Ignore storage restrictions
+            // ignore storage restrictions
           }
           redirecting = true;
-          await signInWithRedirect(auth, googleProvider);
+          await rt.fbAuth.signInWithRedirect(rt.cfg.auth, rt.cfg.googleProvider);
           return;
         } catch (redirectErr) {
           redirecting = false;
           try {
             window.sessionStorage.removeItem(REDIRECT_FLAG);
           } catch {
-            // Ignore storage restrictions
+            // ignore storage restrictions
           }
           const redirectCode = extractAuthErrorCode(redirectErr);
           console.error('Google redirect fallback error:', redirectCode, redirectErr);
@@ -322,12 +406,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthErrorState(null);
-    await firebaseSignOut(auth);
+    try {
+      window.localStorage.removeItem(SESSION_HINT_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    const rt = runtimeRef.current;
+    if (rt) {
+      await rt.fbAuth.signOut(rt.cfg.auth);
+    }
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (auth.currentUser) {
-      await loadUserRecords(auth.currentUser);
+    const rt = runtimeRef.current;
+    if (rt?.cfg.auth.currentUser) {
+      await loadUserRecords(rt.cfg.auth.currentUser, rt);
     }
   }, [loadUserRecords]);
 
@@ -340,25 +433,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         >
       >,
     ) => {
-      if (!auth.currentUser) return;
-      const path = `users/${auth.currentUser.uid}`;
+      const rt = runtimeRef.current ?? (await loadFirebaseRuntime());
+      runtimeRef.current = rt;
+      const current = rt.cfg.auth.currentUser;
+      if (!current) return;
+      const path = `users/${current.uid}`;
       try {
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+        await rt.fbStore.updateDoc(rt.fbStore.doc(rt.cfg.db, 'users', current.uid), {
           ...patch,
-          updatedAt: serverTimestamp(),
+          updatedAt: rt.fbStore.serverTimestamp(),
         });
         setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        rt.cfg.handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [],
   );
 
   const getIdToken = useCallback(async () => {
-    if (!auth.currentUser) return null;
+    const rt = runtimeRef.current;
+    if (!rt?.cfg.auth.currentUser) return null;
     try {
-      return await auth.currentUser.getIdToken();
+      return await rt.cfg.auth.currentUser.getIdToken();
     } catch {
       return null;
     }

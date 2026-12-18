@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatFriendlyFirestoreError } from '../firebase/config';
+import { formatFriendlyFirestoreError } from '../firebase/errors';
 
 interface State {
   hasError: boolean;

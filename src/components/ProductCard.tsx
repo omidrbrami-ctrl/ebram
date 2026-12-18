@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowLeftRight, Eye, Heart, Plus } from 'lucide-react';
-import { motion } from 'motion/react';
+
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { getProductTotalStock } from '../shared/commerce';
@@ -150,15 +150,14 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
               >
                 {t('Quick view', 'نمای سریع')}
               </button>
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.97 }}
                 disabled={variantStock <= 0}
                 onClick={handleQuickAdd}
-                className="btn-sheen px-4 py-2 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6] transition-colors whitespace-nowrap"
+                className="btn-sheen px-4 py-2 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] active:scale-[0.97] disabled:bg-[#C9CBC6] transition-all whitespace-nowrap"
               >
                 {variantStock <= 0 ? t('Out of stock', 'ناموجود') : t('Add to bag', 'افزودن به سبد')}
-              </motion.button>
+              </button>
             </div>
           </div>
         </div>
@@ -202,7 +201,7 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
             onClick={() => toggleWishlist(product.id)}
             aria-label={t('Save item', 'ذخیره')}
             aria-pressed={isWished}
-            className={`w-9 h-9 flex items-center justify-center bg-white/95 backdrop-blur-sm border transition-colors ${
+            className={`w-9 h-9 flex items-center justify-center bg-white/95 border transition-colors ${
               isWished
                 ? 'text-[#C8102E] border-[#C8102E]/40'
                 : 'text-[#111214] border-[#E3E3DF] hover:text-[#C8102E] hover:border-[#111214]'
@@ -215,7 +214,7 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
             onClick={() => toggleCompare(product.id)}
             aria-label={t('Compare item', 'مقایسه')}
             aria-pressed={isCompared}
-            className={`hidden sm:flex w-9 h-9 items-center justify-center bg-white/95 backdrop-blur-sm border transition-colors ${
+            className={`hidden sm:flex w-9 h-9 items-center justify-center bg-white/95 border transition-colors ${
               isCompared
                 ? 'text-[#C8102E] border-[#C8102E]'
                 : 'text-[#111214] border-[#E3E3DF] hover:text-[#C8102E] hover:border-[#111214]'
@@ -227,19 +226,18 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
             type="button"
             onClick={() => setQuickViewProductId(product.id)}
             aria-label={t('Quick view', 'نمای سریع')}
-            className="w-9 h-9 flex items-center justify-center bg-white/95 backdrop-blur-sm border border-[#E3E3DF] text-[#111214] hover:text-[#C8102E] hover:border-[#111214] transition-colors"
+            className="w-9 h-9 flex items-center justify-center bg-white/95 border border-[#E3E3DF] text-[#111214] hover:text-[#C8102E] hover:border-[#111214] transition-colors"
           >
             <Eye className="w-4 h-4" />
           </button>
         </div>
 
         {/* Bottom quick-add bar (always tappable on mobile, smooth slide-up on desktop hover) */}
-        <motion.button
+        <button
           type="button"
-          whileTap={{ scale: 0.985 }}
           disabled={variantStock <= 0}
           onClick={handleQuickAdd}
-          className="btn-sheen absolute inset-x-2.5 bottom-2.5 py-2.5 px-4 bg-[#0A0B0D]/92 backdrop-blur-sm hover:bg-[#C8102E] text-white text-xs font-medium flex items-center justify-center gap-1.5 opacity-100 translate-y-0 md:opacity-0 md:translate-y-2 md:group-hover:opacity-100 md:group-hover:translate-y-0 focus-visible:opacity-100 focus-visible:translate-y-0 disabled:bg-[#787C82] transition-all duration-200 whitespace-nowrap z-10"
+          className="btn-sheen absolute inset-x-2.5 bottom-2.5 py-2.5 px-4 bg-[#0A0B0D]/95 hover:bg-[#C8102E] active:scale-[0.985] text-white text-xs font-medium flex items-center justify-center gap-1.5 opacity-100 translate-y-0 md:opacity-0 md:translate-y-2 md:group-hover:opacity-100 md:group-hover:translate-y-0 focus-visible:opacity-100 focus-visible:translate-y-0 disabled:bg-[#787C82] transition-all duration-200 whitespace-nowrap z-10"
         >
           <Plus className="w-3.5 h-3.5" />
           {variantStock <= 0
@@ -247,7 +245,7 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
             : isSizeRun
             ? t(`Quick add · ${shortSize(variant.size)}`, `افزودن سریع · ${shortSize(variant.size)}`)
             : t('Quick add', 'افزودن سریع')}
-        </motion.button>
+        </button>
       </div>
 
       {/* Uniform editorial metadata (no pills, no badge sandwich) */}

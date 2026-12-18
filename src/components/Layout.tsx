@@ -1,19 +1,16 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUp, Copy, Menu, MessageSquare, Phone, Search, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import { useAuth } from '../firebase/auth';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { CATEGORIES, CATEGORY_IMAGES, CREATOR_INFO, CURRENCY_RATES } from '../shared/catalog';
 import type { Currency } from '../types/commerce';
 import {
-  EASE_OUT_EXPO,
-  SPRING_SNAPPY,
   ScrollProgressRule,
   useBodyScrollLock,
   useEscapeKey,
 } from './MotionPrimitives';
-import { toWebpUrl } from './ProductVisual';
+import { toWebpSrcSet, toWebpUrl } from './ProductVisual';
 
 const AiConcierge = lazy(() => import('./AiConcierge').then((m) => ({ default: m.AiConcierge })));
 const CartDrawer = lazy(() => import('./CartDrawer').then((m) => ({ default: m.CartDrawer })));
@@ -255,11 +252,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   >
                     {item.label}
                     {active && (
-                      <motion.span
-                        layoutId="nav-active-rule"
-                        transition={SPRING_SNAPPY}
-                        className="absolute inset-x-0 bottom-0 h-[2px] bg-[#C8102E]"
-                      />
+                      <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#C8102E]" />
                     )}
                   </a>
                 );
@@ -276,24 +269,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.96 }}
                 onClick={() => setCartOpen(true)}
-                className="btn-sheen px-4 py-2 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] transition-colors whitespace-nowrap shrink-0 font-mono-num inline-flex items-center gap-1.5"
+                className="btn-sheen px-4 py-2 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] active:scale-[0.96] transition-all whitespace-nowrap shrink-0 font-mono-num inline-flex items-center gap-1.5"
               >
                 <span>{t('Bag', 'سبد')}</span>
                 <span aria-hidden="true">·</span>
-                <motion.span
-                  key={cartCount}
-                  initial={{ scale: 1.35, opacity: 0.6 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={SPRING_SNAPPY}
-                  className="inline-block min-w-[1ch] text-center"
-                >
+                <span key={cartCount} className={`inline-block min-w-[1ch] text-center ${cartCount > 0 ? 'ars-pop' : ''}`}>
                   {num(cartCount)}
-                </motion.span>
-              </motion.button>
+                </span>
+              </button>
             </div>
           </div>
 
@@ -301,15 +287,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <ScrollProgressRule />
 
           {/* Animated Editorial Mega Menu for Shop */}
-          <AnimatePresence>
-            {megaOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-                className="hidden md:block border-t border-white/10 bg-[#0E1014]/98 backdrop-blur-md text-white shadow-2xl"
-              >
+          {megaOpen && (
+            <div className="ars-fade-in hidden md:block border-t border-white/10 bg-[#0E1014]/98 backdrop-blur-md text-white shadow-2xl">
                 <div className="max-w-[1440px] mx-auto px-8 py-8 grid grid-cols-5 gap-6">
                   {CATEGORIES.map((cat, idx) => (
                     <button
@@ -323,8 +302,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     >
                       <div className="relative aspect-[4/3] w-full overflow-hidden border border-white/10 bg-[#15181E]">
                         <picture className="block w-full h-full">
-                          {toWebpUrl(CATEGORY_IMAGES[cat.id]) && (
-                            <source srcSet={toWebpUrl(CATEGORY_IMAGES[cat.id])!} type="image/webp" />
+                          {(toWebpSrcSet(CATEGORY_IMAGES[cat.id]) || toWebpUrl(CATEGORY_IMAGES[cat.id])) && (
+                            <source
+                              srcSet={toWebpSrcSet(CATEGORY_IMAGES[cat.id]) ?? toWebpUrl(CATEGORY_IMAGES[cat.id])!}
+                              sizes="260px"
+                              type="image/webp"
+                            />
                           )}
                           <img
                             src={CATEGORY_IMAGES[cat.id]}
@@ -357,31 +340,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     </button>
                   ))}
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+            </div>
+          )}
         </header>
       )}
 
       {/* Animated RTL/LTR-aware Mobile Navigation Drawer */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
-              onClick={() => setMobileMenuOpen(false)}
-            />
-            <motion.nav
-              initial={{ x: isRtl ? '100%' : '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: isRtl ? '100%' : '-100%' }}
-              transition={{ duration: 0.32, ease: EASE_OUT_EXPO }}
-              className="relative z-10 w-80 max-w-[86vw] bg-[#0A0B0D] text-white h-full p-6 flex flex-col justify-between border-e border-white/10"
-            >
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true">
+          <div
+            className="ars-fade-in fixed inset-0 bg-black/65"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <nav
+            className={`${isRtl ? 'ars-drawer-rtl' : 'ars-drawer-ltr'} relative z-10 w-80 max-w-[86vw] bg-[#0A0B0D] text-white h-full p-6 flex flex-col justify-between border-e border-white/10`}
+          >
               <div className="space-y-6">
                 <div className="flex items-center justify-between">
                   <span className="font-display text-2xl font-bold tracking-[0.08em] uppercase text-white">
@@ -477,10 +450,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   </select>
                 </div>
               </div>
-            </motion.nav>
-          </div>
-        )}
-      </AnimatePresence>
+          </nav>
+        </div>
+      )}
 
       {/* Main viewport */}
       <main className="relative z-[1] flex-1">{children}</main>
@@ -645,22 +617,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Smooth Back-to-Top button */}
-      <AnimatePresence>
-        {!isConsole && showTopBtn && (
-          <motion.button
-            type="button"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            aria-label={t('Back to top', 'بازگشت به بالا')}
-            className="fixed bottom-20 lg:bottom-6 end-5 z-30 w-10 h-10 bg-[#0A0B0D] text-white border border-white/20 hover:bg-[#C8102E] hover:border-[#C8102E] flex items-center justify-center shadow-lg transition-colors"
-          >
-            <ArrowUp className="w-4 h-4" />
-          </motion.button>
-        )}
-      </AnimatePresence>
+      {!isConsole && showTopBtn && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label={t('Back to top', 'بازگشت به بالا')}
+          className="ars-slide-up fixed bottom-20 lg:bottom-6 end-5 z-30 w-10 h-10 bg-[#0A0B0D] text-white border border-white/20 hover:bg-[#C8102E] hover:border-[#C8102E] flex items-center justify-center shadow-lg transition-colors"
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
+      )}
 
       {/* Global animated overlays (loaded lazily on first use) */}
       <Suspense fallback={null}>
@@ -675,49 +641,42 @@ export function Layout({ children }: { children: React.ReactNode }) {
         aria-live="polite"
         className="fixed bottom-5 start-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"
       >
-        <AnimatePresence>
-          {toasts.map((toast) => (
-            <motion.div
-              key={toast.id}
-              layout
-              initial={{ opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.96 }}
-              transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-              className={`pointer-events-auto flex items-center justify-between gap-4 px-4 py-3 text-xs border shadow-lg ${
-                toast.tone === 'danger'
-                  ? 'bg-[#111214] border-[#F0566F] text-white'
-                  : toast.tone === 'ok'
-                  ? 'bg-[#111214] border-[#2E9E6B] text-white'
-                  : 'bg-[#111214] border-white/20 text-white'
-              }`}
-            >
-              <span>{toast.message}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                {toast.actionLabel && toast.onAction && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toast.onAction?.();
-                      dismissToast(toast.id);
-                    }}
-                    className="font-medium underline underline-offset-2 text-[#F0566F]"
-                  >
-                    {toast.actionLabel}
-                  </button>
-                )}
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            className={`ars-slide-up pointer-events-auto flex items-center justify-between gap-4 px-4 py-3 text-xs border shadow-lg ${
+              toast.tone === 'danger'
+                ? 'bg-[#111214] border-[#F0566F] text-white'
+                : toast.tone === 'ok'
+                ? 'bg-[#111214] border-[#2E9E6B] text-white'
+                : 'bg-[#111214] border-white/20 text-white'
+            }`}
+          >
+            <span>{toast.message}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {toast.actionLabel && toast.onAction && (
                 <button
                   type="button"
-                  onClick={() => dismissToast(toast.id)}
-                  aria-label={t('Dismiss', 'بستن')}
-                  className="text-[#A4A9B3] hover:text-white"
+                  onClick={() => {
+                    toast.onAction?.();
+                    dismissToast(toast.id);
+                  }}
+                  className="font-medium underline underline-offset-2 text-[#F0566F]"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  {toast.actionLabel}
                 </button>
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
+              )}
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label={t('Dismiss', 'بستن')}
+                className="text-[#A4A9B3] hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

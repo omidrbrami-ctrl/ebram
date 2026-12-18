@@ -47,8 +47,17 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     const dir = locale === 'fa' ? 'rtl' : 'ltr';
     document.documentElement.lang = locale;
     document.documentElement.dir = dir;
+    if (locale === 'en' && !document.getElementById('arsenal-latin-fonts')) {
+      const link = document.createElement('link');
+      link.id = 'arsenal-latin-fonts';
+      link.rel = 'stylesheet';
+      link.href =
+        'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=IBM+Plex+Mono:wght@400;500&display=swap';
+      document.head.appendChild(link);
+    }
     try {
       localStorage.setItem(STORAGE_LOCALE, locale);
+      document.cookie = `arsenal_locale=${locale}; path=/; max-age=31536000; SameSite=Lax`;
     } catch {
       // ignore storage errors
     }
