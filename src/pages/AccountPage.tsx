@@ -13,10 +13,11 @@ import {
   where,
 } from 'firebase/firestore';
 import { AuthErrorNotice, useAuth } from '../firebase/auth';
-import { OperationType, db, handleFirestoreError } from '../firebase/config';
+import { OperationType, db, formatFriendlyFirestoreError, logFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
-import { CURRENCY_RATES } from '../shared/catalog';
+import { CURRENCY_RATES, STAFF_ROLE_LABELS } from '../shared/catalog';
+import { formatStatusLabel } from '../shared/commerce';
 import { ProductCard } from '../components/ProductCard';
 import { SeoHead } from '../components/SeoHead';
 import type { Currency, Locale, Order, ShippingAddress, Subscription } from '../types/commerce';
@@ -54,7 +55,7 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
     line1: '',
     city: '',
     postalCode: '',
-    country: 'US',
+    country: 'IR',
     isDefault: false,
   });
 
@@ -79,7 +80,7 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
     try {
       const [oSnap, aSnap, sSnap] = await Promise.all([
         getDocs(query(collection(db, 'orders'), where('userId', '==', user.uid), limit(50))),
-        getDocs(collection(db, 'users', user.uid, 'addresses')),
+        getDocs(query(collection(db, 'users', user.uid, 'addresses'), limit(15))),
         getDocs(query(collection(db, 'subscriptions'), where('userId', '==', user.uid), limit(25))),
       ]);
       setOrders(
@@ -97,7 +98,15 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
   };
 
   useEffect(() => {
-    if (user) void loadAccountData();
+    if (user) {
+      void loadAccountData();
+    } else {
+      setOrders([]);
+      setAddresses([]);
+      setSubscriptions([]);
+      setReturnOrderId(null);
+      setReturnReason('');
+    }
   }, [user?.uid]);
 
   if (!user) {
@@ -133,36 +142,56 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateProfileFields({
-      displayName: displayName.trim().slice(0, 120) || 'Customer',
-      phone: phone.trim().slice(0, 32),
-      locale,
-      currency,
-      marketingOptIn,
-    });
-    pushToast({ tone: 'ok', message: t('Profile updated.', 'مشخصات حساب ذخیره شد.') });
+    try {
+      await updateProfileFields({
+        displayName: displayName.trim().slice(0, 120) || 'Customer',
+        phone: phone.trim().slice(0, 32),
+        locale,
+        currency,
+        marketingOptIn,
+      });
+      pushToast({ tone: 'ok', message: t('Profile updated.', 'مشخصات حساب ذخیره شد.') });
+    } catch (err) {
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
+    }
   };
 
   const addAddress = async (e: React.FormEvent) => {
     e.preventDefault();
+    const fullName = newAddr.fullName.trim();
+    const phoneClean = newAddr.phone.trim();
+    const line1 = newAddr.line1.trim();
+    const city = newAddr.city.trim();
+    const postalCode = newAddr.postalCode.trim();
+    if (fullName.length < 1 || phoneClean.length < 4 || line1.length < 2 || city.length < 1 || postalCode.length < 2) {
+      pushToast({
+        tone: 'danger',
+        message: t('Please complete all address fields with valid details.', 'لطفاً تمام فیلدهای نشانی را به‌درستی و کامل وارد کنید.'),
+      });
+      return;
+    }
     try {
       const payload = {
         label: newAddr.label.trim().slice(0, 60) || 'Address',
-        fullName: newAddr.fullName.trim().slice(0, 120),
-        phone: newAddr.phone.trim().slice(0, 32),
-        line1: newAddr.line1.trim().slice(0, 200),
-        city: newAddr.city.trim().slice(0, 100),
-        postalCode: newAddr.postalCode.trim().slice(0, 24),
+        fullName: fullName.slice(0, 120),
+        phone: phoneClean.slice(0, 32),
+        line1: line1.slice(0, 200),
+        city: city.slice(0, 100),
+        postalCode: postalCode.slice(0, 24),
         country: newAddr.country,
         isDefault: addresses.length === 0 || Boolean(newAddr.isDefault),
         updatedAt: serverTimestamp(),
       };
       const ref = await addDoc(collection(db, 'users', user.uid, 'addresses'), payload);
-      setAddresses((prev) => [...prev, { ...payload, id: ref.id }]);
-      setNewAddr({ label: 'Home', fullName: '', phone: '', line1: '', city: '', postalCode: '', country: 'US', isDefault: false });
+      setAddresses((prev) => [
+        ...(payload.isDefault ? prev.map((a) => ({ ...a, isDefault: false })) : prev),
+        { ...payload, id: ref.id },
+      ]);
+      setNewAddr({ label: 'Home', fullName: '', phone: '', line1: '', city: '', postalCode: '', country: 'IR', isDefault: false });
       pushToast({ tone: 'ok', message: t('Address saved.', 'نشانی ذخیره شد.') });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/addresses`);
+      logFirestoreError(err, OperationType.CREATE, `users/${user.uid}/addresses`);
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   };
 
@@ -171,7 +200,8 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
       await deleteDoc(doc(db, 'users', user.uid, 'addresses', id));
       setAddresses((prev) => prev.filter((a) => a.id !== id));
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/addresses/${id}`);
+      logFirestoreError(err, OperationType.DELETE, `users/${user.uid}/addresses/${id}`);
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   };
 
@@ -187,7 +217,8 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
       setReturnReason('');
       pushToast({ tone: 'ok', message: t('Request submitted for review.', 'درخواست شما برای بررسی ثبت شد.') });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   };
 
@@ -196,13 +227,14 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
       await updateDoc(doc(db, 'subscriptions', sub.id), { status, updatedAt: serverTimestamp() });
       setSubscriptions((prev) => prev.map((s) => (s.id === sub.id ? { ...s, status } : s)));
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `subscriptions/${sub.id}`);
+      logFirestoreError(err, OperationType.UPDATE, `subscriptions/${sub.id}`);
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   };
 
   const createDemoCareSubscription = async () => {
-    const kit = products.find((p) => p.subscriptionEligible);
-    if (!kit) return;
+    const kit = products.find((p) => p.subscriptionEligible && p.variants.length > 0);
+    if (!kit || kit.variants.length === 0) return;
     const nextDate = new Date(Date.now() + 60 * 86400_000).toISOString().slice(0, 10);
     const price = kit.basePriceCents - Math.round((kit.basePriceCents * kit.subscriptionDiscountPct) / 100);
     try {
@@ -222,7 +254,8 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
       setSubscriptions((prev) => [{ ...payload, id: ref.id }, ...prev]);
       pushToast({ tone: 'ok', message: t('Subscription started (test billing — no live charge).', 'اشتراک ثبت شد (حالت آزمایشی).') });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'subscriptions');
+      logFirestoreError(err, OperationType.CREATE, 'subscriptions');
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   };
 
@@ -263,7 +296,10 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
       <div className="pb-8 border-b border-[#E2E3E0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs text-[#585B60]">
-            {user.email} {isStaff && staffRole ? `· ${staffRole.replace('_', ' ')}` : ''}
+            <span dir="ltr" className="inline-block">{user.email}</span>{' '}
+            {isStaff && staffRole
+              ? `· ${locale === 'fa' ? STAFF_ROLE_LABELS[staffRole]?.fa ?? staffRole : STAFF_ROLE_LABELS[staffRole]?.en ?? staffRole}`
+              : ''}
           </p>
           <h1 className="font-display text-4xl text-[#141517] mt-1">
             {profile?.displayName || user.displayName || t('Account', 'حساب کاربری')}
@@ -343,7 +379,7 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                       <div key={o.id} className="py-3 flex items-center justify-between gap-4">
                         <div>
                           <p className="font-mono-num font-medium text-[#141517]">{o.orderNumber}</p>
-                          <p className="text-[#585B60]">{formatDate(o.createdAt)} · {o.status.replace('_', ' ')}</p>
+                          <p className="text-[#585B60]">{formatDate(o.createdAt)} · {formatStatusLabel(o.status, locale)}</p>
                         </div>
                         <span className="font-mono-num">{money(o.totalCents)}</span>
                       </div>
@@ -370,11 +406,11 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                           {o.orderNumber} {o.isTestMode ? `· ${t('Test Mode', 'حالت آزمایشی')}` : ''}
                         </p>
                         <p className="text-[#585B60]">
-                          {formatDate(o.createdAt)} · {t('Payment', 'پرداخت')}: {o.paymentStatus}
+                          {formatDate(o.createdAt)} · {t('Payment', 'پرداخت')}: {formatStatusLabel(o.paymentStatus, locale)}
                         </p>
                       </div>
                       <div className="text-end">
-                        <p className="font-medium capitalize text-[#C8102E]">{o.status.replace('_', ' ')}</p>
+                        <p className="font-medium text-[#C8102E]">{formatStatusLabel(o.status, locale)}</p>
                         <p className="font-mono-num text-sm text-[#141517]">{money(o.totalCents)}</p>
                       </div>
                     </div>
@@ -382,7 +418,9 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                       {o.items.map((item) => (
                         <div key={item.sku} className="py-2.5 flex justify-between gap-4">
                           <span>
-                            {locale === 'fa' ? item.titleFa : item.titleEn} ({item.variantLabelEn}) × {item.quantity}
+                            {locale === 'fa' ? item.titleFa : item.titleEn} (
+                            {locale === 'fa' ? item.variantLabelFa || item.variantLabelEn : item.variantLabelEn}) ×{' '}
+                            {num(item.quantity)}
                           </span>
                           <span className="font-mono-num">{money(item.lineTotalCents)}</span>
                         </div>
@@ -477,18 +515,18 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                   <input required placeholder={t('Label (Home / Studio)', 'عنوان (خانه / دفتر)')} value={newAddr.label} onChange={(e) => setNewAddr({ ...newAddr, label: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
                   <input required placeholder={t('Full name', 'نام گیرنده')} value={newAddr.fullName} onChange={(e) => setNewAddr({ ...newAddr, fullName: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
-                  <input required placeholder={t('Phone', 'تلفن')} value={newAddr.phone} onChange={(e) => setNewAddr({ ...newAddr, phone: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
+                  <input required minLength={4} maxLength={32} dir="ltr" placeholder={t('Phone', 'تلفن')} value={newAddr.phone} onChange={(e) => setNewAddr({ ...newAddr, phone: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
                   <select value={newAddr.country} onChange={(e) => setNewAddr({ ...newAddr, country: e.target.value })} className="px-3 py-2 border border-[#C9CBC6] bg-white">
-                    <option value="US">US</option>
                     <option value="IR">IR</option>
+                    <option value="US">US</option>
                     <option value="AE">AE</option>
                     <option value="DE">DE</option>
                     <option value="GB">GB</option>
                     <option value="FR">FR</option>
                   </select>
-                  <input required placeholder={t('Street address', 'نشانی')} value={newAddr.line1} onChange={(e) => setNewAddr({ ...newAddr, line1: e.target.value })} className="sm:col-span-2 px-3 py-2 border border-[#C9CBC6]" />
-                  <input required placeholder={t('City', 'شهر')} value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
-                  <input required placeholder={t('Postal code', 'کد پستی')} value={newAddr.postalCode} onChange={(e) => setNewAddr({ ...newAddr, postalCode: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
+                  <input required minLength={2} maxLength={200} placeholder={t('Street address', 'نشانی')} value={newAddr.line1} onChange={(e) => setNewAddr({ ...newAddr, line1: e.target.value })} className="sm:col-span-2 px-3 py-2 border border-[#C9CBC6]" />
+                  <input required minLength={1} maxLength={100} placeholder={t('City', 'شهر')} value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
+                  <input required minLength={2} maxLength={24} dir="ltr" placeholder={t('Postal code', 'کد پستی')} value={newAddr.postalCode} onChange={(e) => setNewAddr({ ...newAddr, postalCode: e.target.value })} className="px-3 py-2 border border-[#C9CBC6]" />
                 </div>
                 <button type="submit" className="px-5 py-2.5 text-xs font-medium bg-[#141517] text-white">
                   {t('Save address', 'ذخیره نشانی')}
@@ -536,7 +574,7 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                         <p className="text-sm font-medium text-[#141517]">{s.productTitle}</p>
                         <p className="text-[#585B60]">
                           {t(`Every ${s.intervalDays} days`, `هر ${num(s.intervalDays)} روز`)} · {money(s.priceCents)} ·{' '}
-                          {t('Next', 'بعدی')}: {s.nextBillingDate} · {s.status}
+                          {t('Next', 'بعدی')}: {s.nextBillingDate} · {formatStatusLabel(s.status, locale)}
                         </p>
                       </div>
                       <div className="flex gap-2">
@@ -609,7 +647,7 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
               </div>
               <div>
                 <label className="block text-xs text-[#585B60] mb-1">{t('Phone', 'تلفن')}</label>
-                <input value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full px-3.5 py-2.5 text-sm border border-[#C9CBC6]" />
+                <input dir="ltr" maxLength={32} value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full px-3.5 py-2.5 text-sm border border-[#C9CBC6]" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -645,7 +683,7 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                 <p className="font-medium">{t('Authentication provider', 'روش احراز هویت')}</p>
                 <p className="text-xs text-[#585B60]">
                   Google Sign-In · {t('Email verified', 'ایمیل تأییدشده')}: {user.emailVerified ? t('Yes', 'بله') : t('No', 'خیر')} · UID:{' '}
-                  <span className="font-mono-num">{user.uid.slice(0, 12)}…</span>
+                  <span dir="ltr" className="font-mono-num inline-block">{user.uid.slice(0, 12)}…</span>
                 </p>
               </div>
               <div className="space-y-1 pt-4 border-t border-[#E2E3E0]">
@@ -669,8 +707,12 @@ export function AccountPage({ initialTab = 'overview' }: { initialTab?: AccountT
                 <button
                   type="button"
                   onClick={async () => {
-                    await updateProfileFields({ deletionRequestedAt: new Date().toISOString() });
-                    pushToast({ message: t('Account deletion request recorded for compliance review.', 'درخواست حذف حساب ثبت شد.') });
+                    try {
+                      await updateProfileFields({ deletionRequestedAt: new Date().toISOString() });
+                      pushToast({ message: t('Account deletion request recorded for compliance review.', 'درخواست حذف حساب ثبت شد.') });
+                    } catch (err) {
+                      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
+                    }
                   }}
                   className="px-4 py-2.5 text-xs border border-[#B42318] text-[#B42318]"
                 >

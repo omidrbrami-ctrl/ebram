@@ -1,13 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Menu, MessageSquare, Phone, Search, X } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, ArrowUp, Menu, MessageSquare, Phone, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAuth } from '../firebase/auth';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
-import { CATEGORIES, CREATOR_INFO, CURRENCY_RATES } from '../shared/catalog';
+import { CATEGORIES, CATEGORY_IMAGES, CREATOR_INFO, CURRENCY_RATES } from '../shared/catalog';
 import type { Currency } from '../types/commerce';
-import { AiConcierge } from './AiConcierge';
-import { CartDrawer } from './CartDrawer';
 import {
   EASE_OUT_EXPO,
   SPRING_SNAPPY,
@@ -15,8 +13,14 @@ import {
   useBodyScrollLock,
   useEscapeKey,
 } from './MotionPrimitives';
-import { QuickViewModal } from './QuickViewModal';
-import { SearchModal } from './SearchModal';
+import { toWebpUrl } from './ProductVisual';
+
+const AiConcierge = lazy(() => import('./AiConcierge').then((m) => ({ default: m.AiConcierge })));
+const CartDrawer = lazy(() => import('./CartDrawer').then((m) => ({ default: m.CartDrawer })));
+const QuickViewModal = lazy(() =>
+  import('./QuickViewModal').then((m) => ({ default: m.QuickViewModal })),
+);
+const SearchModal = lazy(() => import('./SearchModal').then((m) => ({ default: m.SearchModal })));
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { isStaff } = useAuth();
@@ -41,17 +45,51 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [megaOpen, setMegaOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [showTopBtn, setShowTopBtn] = useState(false);
+  const [mountedCart, setMountedCart] = useState(false);
+  const [mountedQuickView, setMountedQuickView] = useState(false);
+  const [mountedSearch, setMountedSearch] = useState(false);
+  const [mountedConcierge, setMountedConcierge] = useState(false);
+
+  useEffect(() => {
+    if (cartOpen) setMountedCart(true);
+  }, [cartOpen]);
+  useEffect(() => {
+    if (quickViewProductId) setMountedQuickView(true);
+  }, [quickViewProductId]);
+  useEffect(() => {
+    if (searchOpen) setMountedSearch(true);
+  }, [searchOpen]);
+  useEffect(() => {
+    if (conciergeOpen) setMountedConcierge(true);
+  }, [conciergeOpen]);
 
   const isConsole = path.startsWith('/console');
   const isHome = path === '/' || path === '';
   const DirArrow = isRtl ? ArrowLeft : ArrowRight;
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12);
+    const onScroll = () => {
+      const y = window.scrollY;
+      setScrolled(y > 12);
+      setShowTopBtn(y > 560);
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  useEffect(() => {
+    if (isConsole) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(!searchOpen);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isConsole, searchOpen, setSearchOpen]);
 
   useEscapeKey(megaOpen || mobileMenuOpen, () => {
     setMegaOpen(false);
@@ -74,6 +112,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   ];
 
   const handleLink = (e: React.MouseEvent, to: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      setMegaOpen(false);
+      setMobileMenuOpen(false);
+      return;
+    }
     e.preventDefault();
     setMegaOpen(false);
     setMobileMenuOpen(false);
@@ -81,7 +124,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F8F6] text-[#111214]">
+    <div
+      className={`min-h-screen flex flex-col text-[#111214] ${
+        isConsole ? 'bg-[#F8F8F6]' : 'site-backdrop relative'
+      }`}
+    >
+      {!isConsole && (
+        <div
+          aria-hidden="true"
+          className="paper-grain fixed inset-0 pointer-events-none z-0 opacity-90"
+        />
+      )}
       {/* Slim dismissible announcement & utility bar (<= 36px, non-sticky) */}
       {!isConsole && cms.announcementEnabled && !bannerDismissed && (
         <div className="bg-[#060708] text-[#D8DCE3] text-xs h-9 px-4 md:px-8 flex items-center justify-between gap-4 border-b border-white/10">
@@ -200,7 +253,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 type="button"
                 whileTap={{ scale: 0.96 }}
                 onClick={() => setCartOpen(true)}
-                className="px-4 py-2 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] transition-colors whitespace-nowrap shrink-0 font-mono-num inline-flex items-center gap-1.5"
+                className="btn-sheen px-4 py-2 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] transition-colors whitespace-nowrap shrink-0 font-mono-num inline-flex items-center gap-1.5"
               >
                 <span>{t('Bag', 'سبد')}</span>
                 <span aria-hidden="true">·</span>
@@ -230,7 +283,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
                 className="hidden md:block border-t border-white/10 bg-[#0E1014]/98 backdrop-blur-md text-white shadow-2xl"
               >
-                <div className="max-w-[1440px] mx-auto px-8 py-8 grid grid-cols-5 gap-6 divide-x rtl:divide-x-reverse divide-white/10">
+                <div className="max-w-[1440px] mx-auto px-8 py-8 grid grid-cols-5 gap-6">
                   {CATEGORIES.map((cat, idx) => (
                     <button
                       key={cat.id}
@@ -239,18 +292,41 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         setMegaOpen(false);
                         navigate(`/shop?category=${cat.id}`);
                       }}
-                      className="text-start ps-6 first:ps-0 space-y-2 group"
+                      className="text-start space-y-3 group"
                     >
-                      <p className="text-[11px] font-mono-num text-[#8F95A0]">
-                        {locale === 'fa' ? `۰${num(idx + 1)}` : `0${idx + 1}`}
-                      </p>
-                      <p className="text-sm font-medium text-white group-hover:text-[#F0566F] transition-colors flex items-center justify-between gap-2">
-                        <span>{locale === 'fa' ? cat.labelFa : cat.labelEn}</span>
-                        <DirArrow className="w-3.5 h-3.5 opacity-0 -translate-x-1 rtl:translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200" />
-                      </p>
-                      <p className="text-xs text-[#9EA3AE] leading-relaxed">
-                        {locale === 'fa' ? cat.descFa : cat.descEn}
-                      </p>
+                      <div className="relative aspect-[4/3] w-full overflow-hidden border border-white/10 bg-[#15181E]">
+                        <picture className="block w-full h-full">
+                          {toWebpUrl(CATEGORY_IMAGES[cat.id]) && (
+                            <source srcSet={toWebpUrl(CATEGORY_IMAGES[cat.id])!} type="image/webp" />
+                          )}
+                          <img
+                            src={CATEGORY_IMAGES[cat.id]}
+                            alt={locale === 'fa' ? cat.labelFa : cat.labelEn}
+                            width={960}
+                            height={717}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover object-center transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+                          />
+                        </picture>
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-0 inset-x-0 h-[2px] bg-[#C8102E] origin-left rtl:origin-right scale-x-0 group-hover:scale-x-100 transition-transform duration-300"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-[10px] font-mono-num text-[#8F95A0]">
+                          {locale === 'fa' ? `۰${num(idx + 1)}` : `0${idx + 1}`}
+                        </p>
+                        <p className="text-sm font-medium text-white group-hover:text-[#F0566F] transition-colors flex items-center justify-between gap-2">
+                          <span>{locale === 'fa' ? cat.labelFa : cat.labelEn}</span>
+                          <DirArrow className="w-3.5 h-3.5 opacity-0 -translate-x-1 rtl:translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200" />
+                        </p>
+                        <p className="text-xs text-[#9EA3AE] leading-relaxed line-clamp-2">
+                          {locale === 'fa' ? cat.descFa : cat.descEn}
+                        </p>
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -380,16 +456,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       {/* Main viewport */}
-      <main className="flex-1">{children}</main>
+      <main className="relative z-[1] flex-1">{children}</main>
 
       {/* Architectural Obsidian Footer */}
       {!isConsole && (
         <footer
-          className={`relative bg-[#0A0B0D] text-[#F8F8F6] border-t border-white/10 overflow-hidden ${
+          className={`cv-auto obsidian-stage relative z-[1] text-[#F8F8F6] border-t border-white/10 overflow-hidden ${
             isHome ? 'mt-0' : 'mt-20'
           }`}
         >
-          <div aria-hidden="true" className="absolute inset-0 bg-grid-dark opacity-50 pointer-events-none" />
+          <div aria-hidden="true" className="absolute inset-0 bg-grid-dark opacity-70 pointer-events-none" />
+          <div aria-hidden="true" className="absolute inset-0 editorial-grain pointer-events-none" />
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-56 bg-[radial-gradient(58%_100%_at_50%_0%,rgba(200,16,46,0.18)_0%,transparent_72%)] pointer-events-none" />
           <div aria-hidden="true" className="absolute top-0 inset-x-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#C8102E] to-transparent pointer-events-none" />
 
           <div className="relative z-10 max-w-[1440px] mx-auto border-x border-white/10">
@@ -507,6 +585,22 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
+            {/* Standalone monumental editorial wordmark band */}
+            <div className="border-t border-white/10 px-5 sm:px-8 lg:px-10 py-6 sm:py-8 overflow-hidden select-none">
+              <div className="flex items-end justify-between gap-6">
+                <p
+                  dir="ltr"
+                  className="font-display text-[clamp(3.6rem,13vw,11.5rem)] font-bold uppercase leading-[0.82] tracking-[-0.02em] text-white/90"
+                >
+                  ARSENAL<span className="text-[#C8102E]">.</span>
+                </p>
+                <div className="hidden md:flex flex-col items-end gap-1 pb-2 text-xs text-[#9EA3AE] shrink-0">
+                  <span className="font-mono-num text-white/80">TEHRAN · LONDON · DUBAI</span>
+                  <span>{t('Flagship Sportswear & Footwear', 'فروشگاه مدرن پوشاک و کفش')}</span>
+                </div>
+              </div>
+            </div>
+
             <div className="border-t border-white/10 px-5 sm:px-8 lg:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#8D929A]">
               <p>
                 © {new Date().getFullYear()} {t('Arsenal Store', 'فروشگاه آرسنال')} ·{' '}
@@ -523,11 +617,31 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </footer>
       )}
 
-      {/* Global animated overlays */}
-      <CartDrawer />
-      <QuickViewModal />
-      <SearchModal />
-      <AiConcierge />
+      {/* Smooth Back-to-Top button */}
+      <AnimatePresence>
+        {!isConsole && showTopBtn && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label={t('Back to top', 'بازگشت به بالا')}
+            className="fixed bottom-20 lg:bottom-6 end-5 z-30 w-10 h-10 bg-[#0A0B0D] text-white border border-white/20 hover:bg-[#C8102E] hover:border-[#C8102E] flex items-center justify-center shadow-lg transition-colors"
+          >
+            <ArrowUp className="w-4 h-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* Global animated overlays (loaded lazily on first use) */}
+      <Suspense fallback={null}>
+        {mountedCart && <CartDrawer />}
+        {mountedQuickView && <QuickViewModal />}
+        {mountedSearch && <SearchModal />}
+        {mountedConcierge && <AiConcierge />}
+      </Suspense>
 
       {/* Animated Toast stack */}
       <div

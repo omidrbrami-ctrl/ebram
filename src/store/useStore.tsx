@@ -5,11 +5,12 @@ import {
   getDoc,
   getDocs,
   limit,
+  query,
   serverTimestamp,
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { OperationType, db, handleFirestoreError } from '../firebase/config';
+import { OperationType, db, formatFriendlyFirestoreError, logFirestoreError } from '../firebase/config';
 import { useAuth } from '../firebase/auth';
 import { useI18n } from '../i18n';
 import {
@@ -19,6 +20,7 @@ import {
   BASELINE_VENDORS,
   BASELINE_WAREHOUSES,
   DEFAULT_CMS_DATA,
+  HERO_IMAGE_URL,
   VALID_CATEGORY_IDS,
 } from '../shared/catalog';
 import { calculateCartQuote } from '../shared/commerce';
@@ -138,7 +140,7 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const { user, isAdmin, authReady } = useAuth();
-  const { currency, t } = useI18n();
+  const { locale, currency, t } = useI18n();
 
   // Client-side SPA router
   const [loc, setLoc] = useState(() => ({
@@ -212,10 +214,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setCatalogLoading(true);
     try {
       const [prodSnap, invSnap, vendSnap, campSnap, cmsSnap, seedSnap] = await Promise.allSettled([
-        getDocs(collection(db, 'products')),
-        getDocs(collection(db, 'inventory')),
-        getDocs(collection(db, 'vendors')),
-        getDocs(collection(db, 'campaigns')),
+        getDocs(query(collection(db, 'products'), limit(100))),
+        getDocs(query(collection(db, 'inventory'), limit(200))),
+        getDocs(query(collection(db, 'vendors'), limit(50))),
+        getDocs(query(collection(db, 'campaigns'), limit(50))),
         getDoc(doc(db, 'cmsConfig', 'homepage')),
         getDoc(doc(db, 'cmsConfig', 'seedState')),
       ]);
@@ -231,7 +233,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             VALID_CATEGORY_IDS.includes(data.category) &&
             !data.id.startsWith('kvn-')
           ) {
-            mergedProd.set(data.id, { ...data, isBaseline: false });
+            const baseline = mergedProd.get(data.id);
+            const resolvedImage =
+              !data.imageUrl || (data.imageUrl === HERO_IMAGE_URL && baseline?.imageUrl && baseline.imageUrl !== HERO_IMAGE_URL)
+                ? baseline?.imageUrl
+                : data.imageUrl;
+            mergedProd.set(data.id, { ...data, imageUrl: resolvedImage, isBaseline: false });
           }
         });
       }
@@ -373,9 +380,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'cmsConfig/seedState');
+      logFirestoreError(err, OperationType.WRITE, 'cmsConfig/seedState');
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
-  }, [user, isAdmin, refreshCatalog, pushToast, t]);
+  }, [user, isAdmin, refreshCatalog, pushToast, locale, t]);
 
   // Sync guest cart into Firestore /users/{uid}/carts/active on sign-in
   const cartSyncedUid = useRef<string | null>(null);

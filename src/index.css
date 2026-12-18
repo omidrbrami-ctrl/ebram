@@ -86,32 +86,171 @@ html[lang="fa"] .font-mono-num {
   text-wrap: balance;
 }
 
-/* Precision architectural hairline drafting grids (inspired by modern editorial/cloud platforms) */
+/* Precision architectural hairline drafting grids with soft radial fade masks */
 .bg-grid-dark {
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.048) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.048) 1px, transparent 1px);
+    linear-gradient(to right, rgba(255, 255, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
   background-size: 64px 64px;
+  -webkit-mask-image: radial-gradient(88% 82% at 50% 44%, #000 35%, rgba(0, 0, 0, 0.35) 75%, transparent 100%);
+  mask-image: radial-gradient(88% 82% at 50% 44%, #000 35%, rgba(0, 0, 0, 0.35) 75%, transparent 100%);
 }
 
 .bg-grid-light {
   background-image:
-    linear-gradient(to right, rgba(17, 18, 20, 0.042) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(17, 18, 20, 0.042) 1px, transparent 1px);
+    linear-gradient(to right, rgba(17, 18, 20, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 18, 20, 0.05) 1px, transparent 1px);
   background-size: 64px 64px;
+  -webkit-mask-image: radial-gradient(92% 88% at 50% 50%, #000 30%, rgba(0, 0, 0, 0.3) 76%, transparent 100%);
+  mask-image: radial-gradient(92% 88% at 50% 50%, #000 30%, rgba(0, 0, 0, 0.3) 76%, transparent 100%);
 }
 
-/* Subtle measured crimson atmosphere behind flagship dark media */
+.bg-dot-dark {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.11) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Zero-cost static micro-grain textures encoded inline (matte anodized / gallery paper feel) */
+.editorial-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 120px 120px;
+}
+
+.paper-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.92' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23p)' opacity='0.028'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 120px 120px;
+}
+
+/* Global storefront backdrop for all inner routes (layered daylight & subtle stone depth) */
+.site-backdrop {
+  background-color: #F4F4F0;
+  background-image:
+    radial-gradient(64% 38% at 50% 0%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.35) 52%, transparent 80%),
+    radial-gradient(42% 36% at 10% 18%, rgba(200, 16, 46, 0.032) 0%, transparent 72%),
+    radial-gradient(44% 38% at 92% 72%, rgba(140, 114, 60, 0.045) 0%, transparent 74%),
+    linear-gradient(180deg, #F6F6F3 0%, #F1F1EC 52%, #EAEAE4 100%);
+}
+
+/* Rich cinematic crimson & champagne-gold horizon atmosphere behind flagship dark media */
 .hero-atmosphere {
   background:
-    radial-gradient(52% 58% at 72% 44%, rgba(200, 16, 46, 0.22) 0%, rgba(200, 16, 46, 0.06) 42%, transparent 72%),
-    radial-gradient(40% 45% at 20% 88%, rgba(140, 114, 60, 0.1) 0%, transparent 65%);
+    radial-gradient(52% 58% at 72% 36%, rgba(200, 16, 46, 0.34) 0%, rgba(200, 16, 46, 0.11) 38%, transparent 72%),
+    radial-gradient(44% 52% at 14% 88%, rgba(186, 152, 86, 0.18) 0%, transparent 64%),
+    radial-gradient(48% 28% at 50% 0%, rgba(255, 255, 255, 0.06) 0%, transparent 68%),
+    linear-gradient(125deg, rgba(255, 255, 255, 0.028) 0%, transparent 34%, rgba(200, 16, 46, 0.045) 70%, transparent 100%);
 }
 
 html[dir="rtl"] .hero-atmosphere {
   background:
-    radial-gradient(52% 58% at 28% 44%, rgba(200, 16, 46, 0.22) 0%, rgba(200, 16, 46, 0.06) 42%, transparent 72%),
-    radial-gradient(40% 45% at 80% 88%, rgba(140, 114, 60, 0.1) 0%, transparent 65%);
+    radial-gradient(52% 58% at 28% 36%, rgba(200, 16, 46, 0.34) 0%, rgba(200, 16, 46, 0.11) 38%, transparent 72%),
+    radial-gradient(44% 52% at 86% 88%, rgba(186, 152, 86, 0.18) 0%, transparent 64%),
+    radial-gradient(48% 28% at 50% 0%, rgba(255, 255, 255, 0.06) 0%, transparent 68%),
+    linear-gradient(235deg, rgba(255, 255, 255, 0.028) 0%, transparent 34%, rgba(200, 16, 46, 0.045) 70%, transparent 100%);
+}
+
+/* Layered architectural alabaster gallery surface (zero CPU filter cost) */
+.bg-gallery-canvas {
+  background-color: #F6F6F2;
+  background-image:
+    radial-gradient(76% 48% at 18% 0%, rgba(255, 255, 255, 0.96) 0%, transparent 66%),
+    radial-gradient(54% 44% at 88% 100%, rgba(200, 16, 46, 0.038) 0%, transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.56) 0%, rgba(240, 240, 235, 0.65) 100%);
+}
+
+/* Luminous warm-ivory editorial band for flagship product grids */
+.bg-editorial-band {
+  background-color: #FAF9F6;
+  background-image:
+    radial-gradient(66% 52% at 50% 0%, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 0.45) 55%, transparent 82%),
+    radial-gradient(42% 38% at 90% 96%, rgba(140, 114, 60, 0.045) 0%, transparent 72%),
+    linear-gradient(180deg, #FDFCFB 0%, #F4F4EF 100%);
+}
+
+/* Grounded architectural limestone canvas framing dark visual bento grids */
+.bg-stone-canvas {
+  background-color: #ECECE6;
+  background-image:
+    radial-gradient(62% 48% at 82% 8%, rgba(255, 255, 255, 0.72) 0%, transparent 65%),
+    radial-gradient(48% 42% at 14% 94%, rgba(140, 114, 60, 0.065) 0%, transparent 70%),
+    linear-gradient(180deg, #F0F0EB 0%, #E7E7E0 100%);
+}
+
+/* Subtle architectural diagonal twill weave for curated kit builder & editorial bands */
+.bg-linen-surface {
+  background-color: #F3F3EE;
+  background-image:
+    radial-gradient(58% 46% at 18% 12%, rgba(255, 255, 255, 0.85) 0%, transparent 68%),
+    radial-gradient(46% 42% at 84% 88%, rgba(200, 16, 46, 0.036) 0%, transparent 72%),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(17, 18, 20, 0.016) 0px,
+      rgba(17, 18, 20, 0.016) 1px,
+      transparent 1px,
+      transparent 14px
+    );
+}
+
+/* Rich multi-layered obsidian flagship stage with restrained crimson & champagne glow */
+.obsidian-stage {
+  background-color: #08090B;
+  background-image:
+    radial-gradient(58% 64% at 78% 16%, rgba(200, 16, 46, 0.25) 0%, rgba(200, 16, 46, 0.06) 42%, transparent 74%),
+    radial-gradient(46% 52% at 12% 88%, rgba(160, 128, 68, 0.16) 0%, transparent 66%),
+    radial-gradient(60% 34% at 50% 0%, rgba(255, 255, 255, 0.04) 0%, transparent 70%),
+    linear-gradient(180deg, #0B0C10 0%, #08090B 48%, #050608 100%);
+}
+
+html[dir="rtl"] .obsidian-stage {
+  background-color: #08090B;
+  background-image:
+    radial-gradient(58% 64% at 22% 16%, rgba(200, 16, 46, 0.25) 0%, rgba(200, 16, 46, 0.06) 42%, transparent 74%),
+    radial-gradient(46% 52% at 88% 88%, rgba(160, 128, 68, 0.16) 0%, transparent 66%),
+    radial-gradient(60% 34% at 50% 0%, rgba(255, 255, 255, 0.04) 0%, transparent 70%),
+    linear-gradient(180deg, #0B0C10 0%, #08090B 48%, #050608 100%);
+}
+
+/* Silk-crimson architectural stage for limited-time campaign band */
+.bg-crimson-stage {
+  background-color: #B80E29;
+  background-image:
+    radial-gradient(52% 95% at 82% 20%, rgba(255, 110, 130, 0.24) 0%, transparent 66%),
+    radial-gradient(48% 85% at 14% 92%, rgba(56, 4, 14, 0.45) 0%, transparent 70%),
+    repeating-linear-gradient(
+      -55deg,
+      rgba(255, 255, 255, 0.032) 0px,
+      rgba(255, 255, 255, 0.032) 1px,
+      transparent 1px,
+      transparent 18px
+    ),
+    linear-gradient(135deg, #D11231 0%, #B30E28 52%, #8F0A1F 100%);
+}
+
+/* Soft radial horizon halo behind dark showcase media */
+.spotlight-halo {
+  background:
+    radial-gradient(60% 60% at 50% 45%, rgba(200, 16, 46, 0.22) 0%, rgba(140, 114, 60, 0.08) 46%, transparent 76%);
+}
+
+/* Soft single-elevation studio lift shadow on interactive product cards */
+.card-gallery-shadow {
+  transition:
+    box-shadow 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-gallery-shadow:hover {
+  box-shadow:
+    0 22px 44px -26px rgba(10, 11, 13, 0.24),
+    0 4px 12px -6px rgba(10, 11, 13, 0.08);
+}
+
+/* Defer layout and paint for off-screen homepage sections */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 700px;
 }
 
 /* 60fps pointer-tracking surface spotlight (driven by CSS vars, zero React re-renders) */
@@ -127,10 +266,10 @@ html[dir="rtl"] .hero-atmosphere {
   opacity: 0;
   transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1);
   background: radial-gradient(
-    420px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(200, 16, 46, 0.14),
-    rgba(255, 255, 255, 0.04) 40%,
-    transparent 70%
+    440px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(200, 16, 46, 0.16),
+    rgba(255, 255, 255, 0.045) 42%,
+    transparent 72%
   );
   z-index: 1;
 }
@@ -151,8 +290,8 @@ html[dir="rtl"] .hero-atmosphere {
   opacity: 0;
   transition: opacity 260ms cubic-bezier(0.16, 1, 0.3, 1);
   background: radial-gradient(
-    360px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(200, 16, 46, 0.075),
+    380px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(200, 16, 46, 0.08),
     transparent 68%
   );
   z-index: 1;
@@ -172,16 +311,16 @@ html[dir="rtl"] .hero-atmosphere {
   content: "";
   position: absolute;
   pointer-events: none;
-  width: 9px;
-  height: 9px;
-  z-index: 2;
+  width: 11px;
+  height: 11px;
+  z-index: 4;
 }
 
 .corner-tick::before {
   top: -1px;
   inset-inline-start: -1px;
-  border-top: 1.5px solid rgba(255, 255, 255, 0.45);
-  border-inline-start: 1.5px solid rgba(255, 255, 255, 0.45);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.52);
+  border-inline-start: 1.5px solid rgba(255, 255, 255, 0.52);
 }
 
 .corner-tick::after {
@@ -189,6 +328,34 @@ html[dir="rtl"] .hero-atmosphere {
   inset-inline-end: -1px;
   border-bottom: 1.5px solid #C8102E;
   border-inline-end: 1.5px solid #C8102E;
+}
+
+/* Diagonal luminous hover sheen sweep on primary CTAs */
+.btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-sheen::after {
+  content: "";
+  position: absolute;
+  top: -40%;
+  left: -120%;
+  width: 60%;
+  height: 180%;
+  transform: skewX(-24deg);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 100%
+  );
+  transition: left 620ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.btn-sheen:hover::after {
+  left: 160%;
 }
 
 /* Sweeping hairline beam for active showcase/campaign top rule */
@@ -202,7 +369,46 @@ html[dir="rtl"] .hero-atmosphere {
 }
 
 .animate-hairline-sweep {
-  animation: hairline-sweep 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: hairline-sweep 4.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Seamless infinite kinetic editorial marquee (RTL-safe via LTR flex track) */
+@keyframes marquee-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: marquee-scroll 34s linear infinite;
+}
+
+.marquee-track:hover {
+  animation-play-state: paused;
+}
+
+/* Refined dark scrollbar for executive admin sidebar */
+.admin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.admin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.admin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -216,7 +422,12 @@ html[dir="rtl"] .hero-atmosphere {
   }
 
   .spotlight-dark::before,
-  .spotlight-light::before {
+  .spotlight-light::before,
+  .btn-sheen::after {
     display: none;
+  }
+
+  .marquee-track {
+    animation: none;
   }
 }

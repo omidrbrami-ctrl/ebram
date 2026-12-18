@@ -56,11 +56,18 @@ export function ComparePage() {
                 {items.map((p) => (
                   <th key={p.id} className="p-4 text-start font-normal space-y-3">
                     <div className="relative">
-                      <ProductVisual
-                        imageUrl={p.imageUrl}
-                        plateKey={p.plateKey}
-                        alt={locale === 'fa' ? p.titleFa : p.titleEn}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/product/${p.slug}`)}
+                        aria-label={locale === 'fa' ? p.titleFa : p.titleEn}
+                        className="block w-full border border-transparent hover:border-[#111214] transition-colors overflow-hidden"
+                      >
+                        <ProductVisual
+                          imageUrl={p.imageUrl}
+                          plateKey={p.plateKey}
+                          alt={locale === 'fa' ? p.titleFa : p.titleEn}
+                        />
+                      </button>
                       <button
                         type="button"
                         onClick={() => toggleCompare(p.id)}
@@ -78,20 +85,32 @@ export function ComparePage() {
                       {locale === 'fa' ? p.titleFa : p.titleEn}
                     </button>
                     <p className="font-mono-num text-sm">{money(p.basePriceCents)}</p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        addToCart({
-                          productId: p.id,
-                          variantId: p.variants[0].id,
-                          sku: p.variants[0].sku,
-                          quantity: 1,
-                        })
-                      }
-                      className="w-full py-2 text-xs bg-[#141517] text-white hover:bg-[#C8102E]"
-                    >
-                      {t('Add to bag', 'افزودن به سبد')}
-                    </button>
+                    {(() => {
+                      const availableVariant =
+                        p.variants.find((v) => (inventoryBySku[v.sku]?.availableStock ?? v.defaultStock) > 0) ??
+                        p.variants[0];
+                      const inStock = availableVariant
+                        ? (inventoryBySku[availableVariant.sku]?.availableStock ?? availableVariant.defaultStock) > 0
+                        : false;
+                      return (
+                        <button
+                          type="button"
+                          disabled={!availableVariant || !inStock}
+                          onClick={() => {
+                            if (!availableVariant || !inStock) return;
+                            addToCart({
+                              productId: p.id,
+                              variantId: availableVariant.id,
+                              sku: availableVariant.sku,
+                              quantity: 1,
+                            });
+                          }}
+                          className="w-full py-2 text-xs bg-[#141517] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6] transition-colors"
+                        >
+                          {inStock ? t('Add to bag', 'افزودن به سبد') : t('Sold out', 'ناموجود')}
+                        </button>
+                      );
+                    })()}
                   </th>
                 ))}
               </tr>

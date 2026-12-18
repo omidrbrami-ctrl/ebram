@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
-import { EASE_OUT_EXPO, useEscapeKey } from './MotionPrimitives';
+import { EASE_OUT_EXPO, useBodyScrollLock, useEscapeKey } from './MotionPrimitives';
 import { ProductVisual } from './ProductVisual';
 
 export function QuickViewModal() {
@@ -24,6 +24,7 @@ export function QuickViewModal() {
   }, [quickViewProductId]);
 
   useEscapeKey(Boolean(quickViewProductId), () => setQuickViewProductId(null));
+  useBodyScrollLock(Boolean(quickViewProductId));
 
   const product = quickViewProductId
     ? products.find((p) => p.id === quickViewProductId) ?? null
@@ -132,7 +133,7 @@ export function QuickViewModal() {
                     });
                     setQuickViewProductId(null);
                   }}
-                  className="w-full py-3 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] disabled:bg-[#C9CBC6] transition-colors"
+                  className="btn-sheen w-full py-3 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] disabled:bg-[#C9CBC6] transition-colors"
                 >
                   {t('Add to bag', 'افزودن به سبد خرید')}
                 </button>

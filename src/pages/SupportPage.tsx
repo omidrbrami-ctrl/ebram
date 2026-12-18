@@ -12,11 +12,12 @@ import {
   where,
 } from 'firebase/firestore';
 import { AuthErrorNotice, useAuth } from '../firebase/auth';
-import { OperationType, db, handleFirestoreError } from '../firebase/config';
+import { OperationType, db, formatFriendlyFirestoreError, logFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { SeoHead } from '../components/SeoHead';
 import { CREATOR_INFO } from '../shared/catalog';
+import { formatStatusLabel } from '../shared/commerce';
 import type { SupportTicket, TicketMessage } from '../types/commerce';
 
 export function SupportPage() {
@@ -46,7 +47,13 @@ export function SupportPage() {
   });
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setTickets([]);
+      setSelectedId(null);
+      setMessages([]);
+      setReplyBody('');
+      return;
+    }
     void (async () => {
       try {
         const snap = await getDocs(
@@ -61,7 +68,10 @@ export function SupportPage() {
   }, [user?.uid]);
 
   useEffect(() => {
-    if (!selectedId || !user) return;
+    if (!selectedId || !user) {
+      setMessages([]);
+      return;
+    }
     void (async () => {
       try {
         const snap = await getDocs(
@@ -71,7 +81,20 @@ export function SupportPage() {
             limit(100),
           ),
         );
-        setMessages(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TicketMessage, 'id'>) })));
+        const toMs = (val: unknown): number => {
+          if (!val) return 0;
+          if (val instanceof Date) return val.getTime();
+          if (typeof val === 'object' && 'seconds' in (val as Record<string, unknown>)) {
+            return Number((val as { seconds: number }).seconds) * 1000;
+          }
+          const ms = new Date(String(val)).getTime();
+          return Number.isNaN(ms) ? 0 : ms;
+        };
+        setMessages(
+          snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<TicketMessage, 'id'>) }))
+            .sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt)),
+        );
       } catch {
         setMessages([]);
       }
@@ -113,7 +136,8 @@ export function SupportPage() {
       setInitialMessage('');
       pushToast({ tone: 'ok', message: t('Support ticket created.', 'تیکت پشتیبانی ثبت شد.') });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'supportTickets');
+      logFirestoreError(err, OperationType.CREATE, 'supportTickets');
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     } finally {
       setSubmitting(false);
     }
@@ -139,7 +163,8 @@ export function SupportPage() {
       setMessages((prev) => [...prev, { ...payload, id: ref.id, createdAt: new Date() }]);
       setReplyBody('');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `supportTickets/${selectedId}/messages`);
+      logFirestoreError(err, OperationType.CREATE, `supportTickets/${selectedId}/messages`);
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   };
 
@@ -218,6 +243,7 @@ export function SupportPage() {
               <div key={f.id} className="py-4">
                 <button
                   type="button"
+                  aria-expanded={isOpen}
                   onClick={() => setOpenFaq(isOpen ? null : f.id)}
                   className="w-full text-start flex items-center justify-between gap-4 text-sm font-medium text-[#141517]"
                 >
@@ -292,7 +318,7 @@ export function SupportPage() {
                     >
                       <p className="font-medium text-[#141517]">{tk.subject}</p>
                       <p className="text-[#585B60]">
-                        {tk.category} · {tk.priority} · {tk.status.replace('_', ' ')} · {formatDate(tk.createdAt)}
+                        {formatStatusLabel(tk.status, locale)} · {formatDate(tk.createdAt)}
                       </p>
                     </button>
                   ))
@@ -310,7 +336,7 @@ export function SupportPage() {
                   <div className="pb-4 border-b border-[#E2E3E0]">
                     <h3 className="text-base font-medium text-[#141517]">{activeTicket.subject}</h3>
                     <p className="text-xs text-[#585B60] mt-0.5">
-                      {activeTicket.status.replace('_', ' ')} · {activeTicket.category}
+                      {formatStatusLabel(activeTicket.status, locale)}
                       {activeTicket.orderNumber ? ` · ${activeTicket.orderNumber}` : ''}
                     </p>
                   </div>
@@ -325,7 +351,7 @@ export function SupportPage() {
                         }`}
                       >
                         <p className="font-medium text-[#141517]">
-                          {m.senderName} ({m.senderRole})
+                          {m.senderName} ({m.senderRole === 'staff' ? t('Support', 'پشتیبانی') : t('Customer', 'مشتری')})
                         </p>
                         <p className="text-[#585B60] whitespace-pre-wrap leading-relaxed">{m.body}</p>
                       </div>

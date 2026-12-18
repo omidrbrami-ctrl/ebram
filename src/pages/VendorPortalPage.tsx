@@ -11,10 +11,11 @@ import {
   where,
 } from 'firebase/firestore';
 import { AuthErrorNotice, useAuth } from '../firebase/auth';
-import { OperationType, db, handleFirestoreError } from '../firebase/config';
+import { OperationType, db, formatFriendlyFirestoreError, logFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { SeoHead } from '../components/SeoHead';
+import { formatStatusLabel } from '../shared/commerce';
 import type { VendorApplication, VendorOrder } from '../types/commerce';
 
 export function VendorPortalPage() {
@@ -34,7 +35,11 @@ export function VendorPortalPage() {
   const activeVendors = vendors.filter((v) => v.status === 'active');
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setMyApps([]);
+      setVendorOrders([]);
+      return;
+    }
     void (async () => {
       try {
         const appSnap = await getDocs(
@@ -75,7 +80,8 @@ export function VendorPortalPage() {
       setNotes('');
       pushToast({ tone: 'ok', message: t('Vendor application submitted for review.', 'درخواست همکاری استودیو ثبت شد.') });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'vendorApplications');
+      logFirestoreError(err, OperationType.CREATE, 'vendorApplications');
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     } finally {
       setSubmitting(false);
     }
@@ -85,9 +91,11 @@ export function VendorPortalPage() {
     try {
       await updateDoc(doc(db, 'vendorOrders', vo.id), { status: next, updatedAt: serverTimestamp() });
       setVendorOrders((prev) => prev.map((x) => (x.id === vo.id ? { ...x, status: next } : x)));
-      pushToast({ tone: 'ok', message: t(`Allocation marked ${next}.`, `وضعیت تخصیص به ${next} تغییر کرد.`) });
+      const nextLabel = formatStatusLabel(next, locale);
+      pushToast({ tone: 'ok', message: t(`Allocation marked ${nextLabel}.`, `وضعیت تخصیص به «${nextLabel}» تغییر کرد.`) });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `vendorOrders/${vo.id}`);
+      logFirestoreError(err, OperationType.UPDATE, `vendorOrders/${vo.id}`);
+      pushToast({ tone: 'danger', message: formatFriendlyFirestoreError(err, locale) });
     }
   };
 
@@ -182,7 +190,7 @@ export function VendorPortalPage() {
                     <tr key={vo.id}>
                       <td className="p-3 font-mono-num">{vo.orderNumber}</td>
                       <td className="p-3">{formatDate(vo.createdAt)}</td>
-                      <td className="p-3 capitalize">{vo.status}</td>
+                      <td className="p-3">{formatStatusLabel(vo.status, locale)}</td>
                       <td className="p-3 text-end font-mono-num">{money(vo.netPayoutCents)}</td>
                       <td className="p-3 text-end">
                         {vo.status === 'allocated' && (
@@ -221,7 +229,7 @@ export function VendorPortalPage() {
               {myApps.map((a) => (
                 <div key={a.id} className="p-3 bg-white border border-[#E2E3E0] text-xs flex justify-between">
                   <span>{a.studioName}</span>
-                  <span className="capitalize font-medium text-[#C8102E]">{a.status}</span>
+                  <span className="font-medium text-[#C8102E]">{formatStatusLabel(a.status, locale)}</span>
                 </div>
               ))}
             </div>

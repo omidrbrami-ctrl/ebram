@@ -9,6 +9,15 @@ interface ProductVisualProps {
   mode?: 'photo' | 'plate';
   angleDeg?: number;
   accentHex?: string;
+  priority?: boolean;
+}
+
+export function toWebpUrl(url?: string): string | null {
+  if (!url) return null;
+  if (url.startsWith('/src/assets/images/') && url.endsWith('.jpg')) {
+    return `${url.slice(0, -4)}.webp`;
+  }
+  return null;
 }
 
 function AtelierFlatSketch({
@@ -47,19 +56,19 @@ function AtelierFlatSketch({
         <line x1="200" y1="36" x2="200" y2="256" stroke="#D2D2CD" strokeWidth="0.8" strokeDasharray="4 4" />
 
         <g transform={`translate(${200 + shiftX}, 0) scale(${scaleX}, 1) translate(-200, 0)`}>
-          {(plateKey === 'jersey' || plateKey === 'away_kit') && (
+          {(plateKey === 'jersey' || plateKey === 'away_kit' || plateKey === 'third_jersey') && (
             <>
               {/* Raglan sleeves */}
               <polygon
                 points="154,68 96,112 118,144 148,124"
-                fill={plateKey === 'away_kit' ? '#181A1F' : '#FFFFFF'}
+                fill={plateKey === 'away_kit' ? '#181A1F' : plateKey === 'third_jersey' ? '#EFECE3' : '#FFFFFF'}
                 stroke="#111214"
                 strokeWidth="1.4"
                 strokeLinejoin="round"
               />
               <polygon
                 points="246,68 304,112 282,144 252,124"
-                fill={plateKey === 'away_kit' ? '#181A1F' : '#FFFFFF'}
+                fill={plateKey === 'away_kit' ? '#181A1F' : plateKey === 'third_jersey' ? '#EFECE3' : '#FFFFFF'}
                 stroke="#111214"
                 strokeWidth="1.4"
                 strokeLinejoin="round"
@@ -67,7 +76,7 @@ function AtelierFlatSketch({
               {/* Torso */}
               <path
                 d="M 154 68 L 148 124 L 144 236 L 256 236 L 252 124 L 246 68 Q 200 94 154 68 Z"
-                fill={plateKey === 'away_kit' ? '#181A1F' : accentHex}
+                fill={plateKey === 'away_kit' ? '#181A1F' : plateKey === 'third_jersey' ? '#EFECE3' : accentHex}
                 stroke="#111214"
                 strokeWidth="1.5"
                 strokeLinejoin="round"
@@ -75,17 +84,18 @@ function AtelierFlatSketch({
               {/* Ribbed crew collar */}
               <path
                 d="M 164 68 Q 200 96 236 68 Q 200 84 164 68 Z"
-                fill={plateKey === 'away_kit' ? '#8C723C' : '#FFFFFF'}
+                fill={plateKey === 'away_kit' ? '#8C723C' : plateKey === 'third_jersey' ? '#174938' : '#FFFFFF'}
                 stroke="#111214"
                 strokeWidth="1.2"
               />
               {/* Minimalist cuff & hem lines */}
-              <line x1="101" y1="120" x2="122" y2="140" stroke={plateKey === 'away_kit' ? '#8C723C' : '#C8102E'} strokeWidth="2.5" />
-              <line x1="299" y1="120" x2="278" y2="140" stroke={plateKey === 'away_kit' ? '#8C723C' : '#C8102E'} strokeWidth="2.5" />
-              <line x1="146" y1="226" x2="254" y2="226" stroke={plateKey === 'away_kit' ? '#8C723C' : '#FFFFFF'} strokeWidth="1" strokeDasharray="3 3" />
+              <line x1="101" y1="120" x2="122" y2="140" stroke={plateKey === 'away_kit' ? '#8C723C' : plateKey === 'third_jersey' ? '#174938' : '#C8102E'} strokeWidth="2.5" />
+              <line x1="299" y1="120" x2="278" y2="140" stroke={plateKey === 'away_kit' ? '#8C723C' : plateKey === 'third_jersey' ? '#174938' : '#C8102E'} strokeWidth="2.5" />
+              <line x1="146" y1="226" x2="254" y2="226" stroke={plateKey === 'away_kit' ? '#8C723C' : plateKey === 'third_jersey' ? '#9E1B32' : '#FFFFFF'} strokeWidth="1.2" strokeDasharray="3 3" />
               {/* Subtle vertical weave line */}
-              <line x1="176" y1="88" x2="176" y2="224" stroke="#FFFFFF" strokeOpacity="0.18" strokeWidth="1" />
-              <line x1="224" y1="88" x2="224" y2="224" stroke="#FFFFFF" strokeOpacity="0.18" strokeWidth="1" />
+              <line x1="176" y1="88" x2="176" y2="224" stroke={plateKey === 'third_jersey' ? '#174938' : '#FFFFFF'} strokeOpacity={plateKey === 'third_jersey' ? '0.16' : '0.18'} strokeWidth="1" />
+              <line x1="200" y1="92" x2="200" y2="224" stroke={plateKey === 'third_jersey' ? '#174938' : '#FFFFFF'} strokeOpacity={plateKey === 'third_jersey' ? '0.14' : '0.12'} strokeWidth="1" />
+              <line x1="224" y1="88" x2="224" y2="224" stroke={plateKey === 'third_jersey' ? '#174938' : '#FFFFFF'} strokeOpacity={plateKey === 'third_jersey' ? '0.16' : '0.18'} strokeWidth="1" />
             </>
           )}
 
@@ -112,6 +122,31 @@ function AtelierFlatSketch({
             </>
           )}
 
+          {plateKey === 'parka' && (
+            <>
+              {/* Structured peak hood */}
+              <path d="M 160 74 Q 154 36 200 34 Q 246 36 240 74 Z" fill="#141517" stroke="#111214" strokeWidth="1.5" />
+              <path d="M 174 74 Q 200 56 226 74" fill="none" stroke="#C8102E" strokeWidth="1.5" />
+              {/* Color-blocked sleeves */}
+              <polygon points="142,76 80,174 106,188 142,132" fill="#141517" stroke="#111214" strokeWidth="1.4" strokeLinejoin="round" />
+              <polygon points="258,76 320,174 294,188 258,132" fill="#141517" stroke="#111214" strokeWidth="1.4" strokeLinejoin="round" />
+              {/* Upper crimson chest yoke */}
+              <rect x="140" y="74" width="120" height="72" fill={accentHex} stroke="#111214" strokeWidth="1.5" />
+              {/* Lower obsidian weather shell */}
+              <rect x="140" y="146" width="120" height="94" fill="#16181C" stroke="#111214" strokeWidth="1.5" />
+              {/* AquaGuard center storm flap */}
+              <rect x="196" y="74" width="8" height="166" fill="#0B0C0E" stroke="#111214" strokeWidth="0.9" />
+              {/* Concealed chest zip */}
+              <line x1="158" y1="114" x2="184" y2="114" stroke="#FFFFFF" strokeOpacity="0.6" strokeWidth="1.6" />
+              {/* Waterproof pocket flaps */}
+              <line x1="156" y1="178" x2="180" y2="178" stroke="#C8102E" strokeWidth="2" />
+              <line x1="220" y1="178" x2="244" y2="178" stroke="#C8102E" strokeWidth="2" />
+              {/* Velcro cuffs */}
+              <line x1="84" y1="168" x2="106" y2="181" stroke="#C8102E" strokeWidth="2.4" />
+              <line x1="316" y1="168" x2="294" y2="181" stroke="#C8102E" strokeWidth="2.4" />
+            </>
+          )}
+
           {plateKey === 'hoodie' && (
             <>
               {/* Double-lined hood */}
@@ -130,6 +165,30 @@ function AtelierFlatSketch({
               <line x1="200" y1="220" x2="200" y2="236" stroke="#111214" strokeOpacity="0.35" strokeWidth="1" />
               <line x1="222" y1="220" x2="222" y2="236" stroke="#111214" strokeOpacity="0.35" strokeWidth="1" />
               <line x1="242" y1="220" x2="242" y2="236" stroke="#111214" strokeOpacity="0.35" strokeWidth="1" />
+            </>
+          )}
+
+          {plateKey === 'halfzip' && (
+            <>
+              {/* High ribbed funnel collar */}
+              <rect x="172" y="48" width="56" height="28" rx="2" fill="#2A2D34" stroke="#111214" strokeWidth="1.5" />
+              {/* Crimson-gold concealed collar stripe */}
+              <line x1="186" y1="54" x2="214" y2="54" stroke="#C8102E" strokeWidth="2" />
+              <line x1="186" y1="58" x2="214" y2="58" stroke="#8C723C" strokeWidth="1.2" />
+              {/* Fisherman rib sleeves */}
+              <polygon points="142,76 84,174 110,188 142,134" fill="#2A2D34" stroke="#111214" strokeWidth="1.4" strokeLinejoin="round" />
+              <polygon points="258,76 316,174 290,188 258,134" fill="#2A2D34" stroke="#111214" strokeWidth="1.4" strokeLinejoin="round" />
+              {/* Knit body */}
+              <rect x="142" y="76" width="116" height="160" rx="2" fill="#2A2D34" stroke="#111214" strokeWidth="1.5" />
+              {/* Quarter-zip gunmetal track */}
+              <line x1="200" y1="54" x2="200" y2="128" stroke="#B8BCC4" strokeWidth="2" />
+              <rect x="196" y="122" width="8" height="10" rx="1" fill="#8C9096" />
+              {/* Vertical rib texture lines */}
+              {[158, 174, 190, 210, 226, 242].map((x) => (
+                <line key={x} x1={x} y1="84" x2={x} y2="218" stroke="#FFFFFF" strokeOpacity="0.11" strokeWidth="1" />
+              ))}
+              {/* Dense rib hem */}
+              <rect x="142" y="218" width="116" height="18" fill="#1D2025" stroke="#111214" strokeWidth="1" />
             </>
           )}
 
@@ -180,6 +239,53 @@ function AtelierFlatSketch({
             </>
           )}
 
+          {plateKey === 'court_shoe' && (
+            <>
+              {/* Charcoal suede low-profile upper */}
+              <path
+                d="M 98 206 L 114 156 Q 134 166 160 156 L 194 140 L 250 176 L 302 186 Q 314 192 310 206 Z"
+                fill="#2E3137"
+                stroke="#111214"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+              {/* Chalk calfskin quarter stripe */}
+              <path d="M 164 158 L 218 156 L 236 206 L 172 206 Z" fill="#F3F1EA" stroke="#111214" strokeWidth="1" />
+              {/* Crimson heel tab */}
+              <path d="M 102 174 L 118 156 L 130 178 L 100 192 Z" fill="#C8102E" stroke="#111214" strokeWidth="1.1" />
+              {/* Caramel gum cupsole */}
+              <path d="M 96 206 L 312 206 L 308 232 L 100 232 Z" fill="#A97441" stroke="#111214" strokeWidth="1.4" />
+              {/* Sidewall 360 stitch line */}
+              <line x1="104" y1="214" x2="304" y2="214" stroke="#F3F1EA" strokeOpacity="0.65" strokeWidth="0.9" strokeDasharray="4 3" />
+              {/* Laces */}
+              <line x1="184" y1="149" x2="196" y2="156" stroke="#F3F1EA" strokeWidth="1.3" />
+              <line x1="198" y1="157" x2="210" y2="164" stroke="#F3F1EA" strokeWidth="1.3" />
+              <line x1="212" y1="165" x2="224" y2="172" stroke="#F3F1EA" strokeWidth="1.3" />
+            </>
+          )}
+
+          {plateKey === 'turf_trainer' && (
+            <>
+              {/* Low futsal crimson suede silhouette (flat non-marking gum sole, NO cleats) */}
+              <path
+                d="M 100 208 L 114 162 Q 134 170 158 160 L 194 146 L 254 180 L 304 190 Q 316 196 312 208 Z"
+                fill="#8C152B"
+                stroke="#111214"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+              {/* Reinforced double-stitched toe bumper */}
+              <path d="M 248 182 L 304 190 Q 314 196 312 208 L 246 208 Z" fill="#6F1022" stroke="#111214" strokeWidth="1.1" />
+              {/* Ivory leather side chevron */}
+              <polygon points="154,198 188,162 214,168 176,204" fill="#F4F2EC" stroke="#111214" strokeWidth="1" />
+              {/* Thin herringbone flat gum sole */}
+              <path d="M 98 208 L 314 208 L 310 226 L 102 226 Z" fill="#9A6638" stroke="#111214" strokeWidth="1.3" />
+              {[118, 140, 162, 184, 206, 228, 250, 272, 294].map((x) => (
+                <line key={x} x1={x} y1="218" x2={x - 5} y2="225" stroke="#111214" strokeOpacity="0.4" strokeWidth="0.9" />
+              ))}
+            </>
+          )}
+
           {plateKey === 'boot' && (
             <>
               {/* Knit ankle collar */}
@@ -199,6 +305,28 @@ function AtelierFlatSketch({
               {[120, 148, 224, 250, 276, 294].map((x) => (
                 <polygon key={x} points={`${x - 4},218 ${x + 4},218 ${x + 2},236 ${x - 2},236`} fill="#8C723C" stroke="#111214" strokeWidth="1" />
               ))}
+            </>
+          )}
+
+          {plateKey === 'duffle' && (
+            <>
+              {/* Arched leather carry handles */}
+              <path d="M 164 128 C 164 78 236 78 236 128" fill="none" stroke="#111214" strokeWidth="5" strokeLinecap="round" />
+              <path d="M 164 128 C 164 78 236 78 236 128" fill="none" stroke="#30333A" strokeWidth="2" strokeLinecap="round" />
+              {/* Main ballistic nylon cylinder body */}
+              <rect x="86" y="124" width="228" height="106" rx="18" fill="#17191D" stroke="#111214" strokeWidth="1.6" />
+              {/* Reinforced leather base panel */}
+              <rect x="88" y="206" width="224" height="24" rx="8" fill="#0D0E10" stroke="#111214" strokeWidth="1" />
+              {/* Dual vertical strap webbing */}
+              <rect x="148" y="124" width="16" height="106" fill="#23262C" stroke="#111214" strokeWidth="0.9" />
+              <rect x="236" y="124" width="16" height="106" fill="#23262C" stroke="#111214" strokeWidth="0.9" />
+              {/* Top gunmetal zipper rail */}
+              <line x1="106" y1="126" x2="294" y2="126" stroke="#A6ACB8" strokeWidth="1.8" strokeDasharray="3 2" />
+              {/* Ventilated shoe tunnel end zip */}
+              <line x1="110" y1="154" x2="110" y2="202" stroke="#8C723C" strokeWidth="1.6" />
+              {/* Detachable crimson luggage tag */}
+              <line x1="252" y1="138" x2="266" y2="152" stroke="#C8102E" strokeWidth="1.5" />
+              <rect x="260" y="152" width="18" height="30" rx="2" fill="#C8102E" stroke="#111214" strokeWidth="1" />
             </>
           )}
 
@@ -247,6 +375,7 @@ export function ProductVisual({
   mode = 'photo',
   angleDeg = 0,
   accentHex,
+  priority = false,
 }: ProductVisualProps) {
   const [failed, setFailed] = useState(false);
 
@@ -255,20 +384,28 @@ export function ProductVisual({
   }, [imageUrl]);
 
   const showPlate = mode === 'plate' || !imageUrl || failed;
+  const webpUrl = toWebpUrl(imageUrl);
 
   return (
     <div className={`relative w-full overflow-hidden bg-[#EFEFEE] ${aspectClass} ${className}`}>
       {showPlate ? (
         <AtelierFlatSketch plateKey={plateKey} angleDeg={angleDeg} accentHex={accentHex} />
       ) : (
-        <img
-          src={imageUrl}
-          alt={alt}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setFailed(true)}
-          className="w-full h-full object-cover object-center transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
-        />
+        <picture className="block w-full h-full">
+          {webpUrl && <source srcSet={webpUrl} type="image/webp" />}
+          <img
+            src={imageUrl}
+            alt={alt}
+            width={960}
+            height={717}
+            referrerPolicy="no-referrer"
+            loading={priority ? 'eager' : 'lazy'}
+            decoding={priority ? 'sync' : 'async'}
+            fetchPriority={priority ? 'high' : 'auto'}
+            onError={() => setFailed(true)}
+            className="w-full h-full object-cover object-center transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+          />
+        </picture>
       )}
     </div>
   );

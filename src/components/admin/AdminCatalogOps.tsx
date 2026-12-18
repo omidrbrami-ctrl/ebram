@@ -552,8 +552,18 @@ export function AdminCatalogOps({
     if (!canManageInventory) return;
     const qty = Math.trunc(Number(poQty));
     const unitCostCents = Math.round(Number(poUnitCostUsd) * 100);
-    if (poSupplier.trim().length < 2 || !poSku || !poWh || qty < 1 || unitCostCents < 0) {
-      onNotify(t('Complete all purchase order fields.', 'تمامی فیلدهای سفارش خرید را تکمیل کنید.'), 'danger');
+    if (
+      poSupplier.trim().length < 2 ||
+      !poSku ||
+      !poWh ||
+      !Number.isFinite(qty) ||
+      qty < 1 ||
+      qty > 100000 ||
+      !Number.isFinite(unitCostCents) ||
+      unitCostCents < 0 ||
+      unitCostCents > 50000000
+    ) {
+      onNotify(t('Complete all purchase order fields with valid numbers.', 'تمامی فیلدهای سفارش خرید را با مقادیر معتبر تکمیل کنید.'), 'danger');
       return;
     }
     const poNumber = `PO-${new Date().getUTCFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -682,7 +692,7 @@ export function AdminCatalogOps({
       setWhName('');
       setWhCode('');
       setWhCity('');
-      setWhCountry('US');
+      setWhCountry('IR');
       setWhActive(true);
       await onRefresh();
       onNotify(t('Warehouse saved.', 'انبار ذخیره شد.'), 'ok');
@@ -890,7 +900,7 @@ export function AdminCatalogOps({
                     disabled={!draft.isNew}
                     value={draft.id}
                     onChange={(e) => setDraft({ ...draft, id: e.target.value, slug: draft.slug || e.target.value })}
-                    placeholder="kvn-l03-pendant"
+                    placeholder="ars-j03-third-jersey"
                     className="w-full px-3 py-2 border border-[#E2E3E0] disabled:bg-[#F7F7F5]"
                   />
                 </label>

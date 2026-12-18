@@ -45,7 +45,7 @@ export function SeoHead({ title, description, jsonLd }: SeoHeadProps) {
       const script = existing instanceof HTMLScriptElement ? existing : document.createElement('script');
       script.id = scriptId;
       script.type = 'application/ld+json';
-      script.textContent = JSON.stringify(jsonLd);
+      script.textContent = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
       if (!existing) document.head.appendChild(script);
     } else if (existing) {
       existing.remove();

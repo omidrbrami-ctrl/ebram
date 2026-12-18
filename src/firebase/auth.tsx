@@ -98,7 +98,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           email: fbUser.email,
           displayName: (fbUser.displayName || fbUser.email.split('@')[0] || 'Customer').slice(0, 120),
           role: 'customer',
-          locale: 'en',
+          locale: (() => {
+            try {
+              return window.localStorage.getItem('arsenal_locale_v1') === 'en' ? 'en' : 'fa';
+            } catch {
+              return 'fa';
+            }
+          })(),
           currency: 'USD',
           loyaltyPoints: 0,
           storeCreditCents: 0,

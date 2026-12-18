@@ -3,11 +3,12 @@ import { Bookmark, Grid2x2, Grid3x3, List, Search, SlidersHorizontal, X } from '
 import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
-import { CATEGORIES, VALID_CATEGORY_IDS } from '../shared/catalog';
+import { ATELIER_EDITORIAL_URL, CATEGORIES, CATEGORY_IMAGES, VALID_CATEGORY_IDS } from '../shared/catalog';
 import { filterAndSortProducts, type ProductFilterOptions } from '../shared/commerce';
 import type { CategoryId } from '../types/commerce';
-import { EASE_OUT_EXPO } from '../components/MotionPrimitives';
+import { EASE_OUT_EXPO, SPRING_SNAPPY } from '../components/MotionPrimitives';
 import { ProductCard } from '../components/ProductCard';
+import { toWebpUrl } from '../components/ProductVisual';
 import { SeoHead } from '../components/SeoHead';
 
 export function CatalogPage() {
@@ -35,10 +36,26 @@ export function CatalogPage() {
   );
   const [brand, setBrand] = useState<string>('all');
   const [material, setMaterial] = useState<string>('all');
+  const [collection, setCollection] = useState<string>('all');
+  const catalogMaxPriceUsd = useMemo(() => {
+    const highest = products.reduce((max, p) => Math.max(max, p.basePriceCents), 0);
+    return Math.max(400, Math.ceil(highest / 1000) * 10);
+  }, [products]);
+
   const [inStockOnly, setInStockOnly] = useState(false);
-  const [maxPriceUsd, setMaxPriceUsd] = useState<number>(400);
-  const [sort, setSort] = useState<NonNullable<ProductFilterOptions['sort']>>(
-    (urlParams.get('sort') as NonNullable<ProductFilterOptions['sort']>) || 'featured',
+  const [maxPriceUsd, setMaxPriceUsd] = useState<number>(catalogMaxPriceUsd);
+
+  useEffect(() => {
+    setMaxPriceUsd((prev) => (prev < catalogMaxPriceUsd && prev === 400 ? catalogMaxPriceUsd : prev));
+  }, [catalogMaxPriceUsd]);
+
+  const parseSortParam = (raw: string | null): NonNullable<ProductFilterOptions['sort']> =>
+    raw === 'newest' || raw === 'price_asc' || raw === 'price_desc' || raw === 'name_asc' || raw === 'featured'
+      ? raw
+      : 'featured';
+
+  const [sort, setSort] = useState<NonNullable<ProductFilterOptions['sort']>>(() =>
+    parseSortParam(urlParams.get('sort')),
   );
   const [layout, setLayout] = useState<'grid3' | 'grid2' | 'list'>('grid3');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -57,29 +74,46 @@ export function CatalogPage() {
     () => Array.from(new Set(products.flatMap((p) => p.materials))).sort(),
     [products],
   );
-
-  const filtered = useMemo(
+  const collections = useMemo(
     () =>
-      filterAndSortProducts(products, {
-        query,
-        category,
-        brand,
-        material,
-        inStockOnly,
-        maxPriceCents: maxPriceUsd * 100,
-        sort,
-        inventoryBySku,
-      }),
-    [products, query, category, brand, material, inStockOnly, maxPriceUsd, sort, inventoryBySku],
+      Array.from(new Set(products.map((p) => p.collection).filter((c): c is string => Boolean(c)))).sort(),
+    [products],
   );
+
+  const filtered = useMemo(() => {
+    const base = filterAndSortProducts(products, {
+      query,
+      category,
+      brand,
+      material,
+      inStockOnly,
+      maxPriceCents: maxPriceUsd >= catalogMaxPriceUsd ? undefined : maxPriceUsd * 100,
+      sort,
+      inventoryBySku,
+    });
+    return collection === 'all' ? base : base.filter((p) => p.collection === collection);
+  }, [
+    products,
+    query,
+    category,
+    brand,
+    material,
+    collection,
+    inStockOnly,
+    maxPriceUsd,
+    catalogMaxPriceUsd,
+    sort,
+    inventoryBySku,
+  ]);
 
   const resetFilters = () => {
     setQuery('');
     setCategory('all');
     setBrand('all');
     setMaterial('all');
+    setCollection('all');
     setInStockOnly(false);
-    setMaxPriceUsd(400);
+    setMaxPriceUsd(catalogMaxPriceUsd);
     setSort('featured');
     navigate('/shop');
   };
@@ -89,8 +123,9 @@ export function CatalogPage() {
     category !== 'all' ||
     brand !== 'all' ||
     material !== 'all' ||
+    collection !== 'all' ||
     inStockOnly ||
-    maxPriceUsd < 400;
+    maxPriceUsd < catalogMaxPriceUsd;
 
   const isSavedQuery =
     query.trim().length > 1 &&
@@ -141,7 +176,7 @@ export function CatalogPage() {
         <input
           type="range"
           min={20}
-          max={400}
+          max={catalogMaxPriceUsd}
           step={10}
           value={maxPriceUsd}
           onChange={(e) => setMaxPriceUsd(Number(e.target.value))}
@@ -190,6 +225,36 @@ export function CatalogPage() {
         </select>
       </div>
 
+      {/* Collection */}
+      {collections.length > 0 && (
+        <div className="space-y-2.5 pt-6 border-t border-[#E2E3E0]">
+          <p className="text-xs font-medium text-[#141517]">{t('Collection', 'کلکسیون')}</p>
+          <div className="flex flex-col items-start gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setCollection('all')}
+              className={`transition-colors ${
+                collection === 'all' ? 'text-[#C8102E] font-semibold' : 'text-[#55585E] hover:text-[#111214]'
+              }`}
+            >
+              {t('All collections', 'همه کلکسیون‌ها')}
+            </button>
+            {collections.map((col) => (
+              <button
+                key={col}
+                type="button"
+                onClick={() => setCollection(col)}
+                className={`transition-colors ${
+                  collection === col ? 'text-[#C8102E] font-semibold' : 'text-[#55585E] hover:text-[#111214]'
+                }`}
+              >
+                {col}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Availability */}
       <div className="pt-6 border-t border-[#E2E3E0]">
         <label className="flex items-center gap-2 text-xs text-[#141517] cursor-pointer">
@@ -227,25 +292,130 @@ export function CatalogPage() {
         }
       />
 
-      {/* Header */}
-      <div className="pb-8 border-b border-[#E2E3E0] space-y-3">
-        <p className="text-xs text-[#585B60]">
-          {t('Home', 'خانه')} / {t('Catalog', 'کاتالوگ')}
-          {activeCategoryObj ? ` / ${locale === 'fa' ? activeCategoryObj.labelFa : activeCategoryObj.labelEn}` : ''}
-        </p>
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <h1 className="font-display text-4xl md:text-5xl font-bold text-[#111214]">
-            {activeCategoryObj
-              ? locale === 'fa'
-                ? activeCategoryObj.labelFa
-                : activeCategoryObj.labelEn
-              : t('Complete Catalog', 'کاتالوگ کامل')}
-          </h1>
-          <p className="text-xs text-[#55585E] font-mono-num">
-            {t(`${num(filtered.length)} of ${num(products.length)} items`, `${num(filtered.length)} از ${num(products.length)} محصول`)}
-          </p>
+      {/* Obsidian Flagship Banner */}
+      <section className="corner-tick obsidian-stage relative overflow-hidden text-white border border-white/10 mb-6">
+        <div aria-hidden="true" className="absolute inset-0 bg-grid-dark opacity-70 pointer-events-none z-[1]" />
+        <div aria-hidden="true" className="absolute inset-0 editorial-grain pointer-events-none z-[1]" />
+        <AnimatePresence mode="wait">
+          <motion.picture
+            key={activeCategoryObj ? activeCategoryObj.id : 'all'}
+            initial={{ opacity: 0, scale: 1.04 }}
+            animate={{ opacity: 0.3, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
+            className="absolute inset-0 block w-full h-full pointer-events-none select-none"
+          >
+            {toWebpUrl(activeCategoryObj ? CATEGORY_IMAGES[activeCategoryObj.id] : ATELIER_EDITORIAL_URL) && (
+              <source
+                srcSet={
+                  toWebpUrl(
+                    activeCategoryObj ? CATEGORY_IMAGES[activeCategoryObj.id] : ATELIER_EDITORIAL_URL,
+                  )!
+                }
+                type="image/webp"
+              />
+            )}
+            <img
+              src={activeCategoryObj ? CATEGORY_IMAGES[activeCategoryObj.id] : ATELIER_EDITORIAL_URL}
+              alt=""
+              aria-hidden="true"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-center"
+            />
+          </motion.picture>
+        </AnimatePresence>
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#0A0B0D] via-[#0A0B0D]/85 to-[#0A0B0D]/55 rtl:bg-gradient-to-l pointer-events-none"
+        />
+
+        <div className="relative z-10 px-6 md:px-10 pt-8 md:pt-12 pb-6 md:pb-8 space-y-6">
+          <nav aria-label="Breadcrumb" className="text-xs text-[#A9ADB6] flex items-center gap-2 flex-wrap">
+            <button type="button" onClick={() => navigate('/')} className="hover:text-white transition-colors">
+              {t('Home', 'خانه')}
+            </button>
+            <span>/</span>
+            <button
+              type="button"
+              onClick={() => setCategory('all')}
+              className={activeCategoryObj ? 'hover:text-white transition-colors' : 'text-white'}
+            >
+              {t('Catalog', 'کاتالوگ')}
+            </button>
+            {activeCategoryObj && (
+              <>
+                <span>/</span>
+                <span className="text-white">
+                  {locale === 'fa' ? activeCategoryObj.labelFa : activeCategoryObj.labelEn}
+                </span>
+              </>
+            )}
+          </nav>
+
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="space-y-2.5 max-w-2xl">
+              <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-bold uppercase text-white leading-[0.98]">
+                {activeCategoryObj
+                  ? locale === 'fa'
+                    ? activeCategoryObj.labelFa
+                    : activeCategoryObj.labelEn
+                  : t('Complete Catalog', 'کاتالوگ کامل')}
+              </h1>
+              <p className="text-xs sm:text-sm text-[#C8CCD4] leading-relaxed">
+                {activeCategoryObj
+                  ? locale === 'fa'
+                    ? activeCategoryObj.descFa
+                    : activeCategoryObj.descEn
+                  : t(
+                      'Matchday kits, full-grain footwear, structured outerwear, heavyweight fleece, and care essentials.',
+                      'پیراهن‌های مسابقه، کفش‌های چرم طبیعی، کاپشن‌های آنتم، هودی‌های سنگین‌وزن و ملزومات نگهداری.',
+                    )}
+              </p>
+            </div>
+            <p className="text-xs text-[#A9ADB6] font-mono-num shrink-0">
+              {t(
+                `${num(filtered.length)} of ${num(products.length)} items`,
+                `${num(filtered.length)} از ${num(products.length)} محصول`,
+              )}
+            </p>
+          </div>
+
+          {/* Horizontal quick-category tabs */}
+          <div className="pt-4 border-t border-white/10 flex items-center gap-6 overflow-x-auto no-scrollbar">
+            {[
+              { id: 'all' as const, label: t('All', 'همه'), count: products.length },
+              ...CATEGORIES.map((c) => ({
+                id: c.id,
+                label: locale === 'fa' ? c.labelFa : c.labelEn,
+                count: products.filter((p) => p.category === c.id).length,
+              })),
+            ].map((item) => {
+              const active = category === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setCategory(item.id)}
+                  className={`relative pb-2.5 text-xs whitespace-nowrap transition-colors inline-flex items-center gap-1.5 ${
+                    active ? 'text-white font-medium' : 'text-[#A9ADB6] hover:text-white'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span className="font-mono-num text-[10px] opacity-65">({num(item.count)})</span>
+                  {active && (
+                    <motion.span
+                      layoutId="catalog-cat-tab"
+                      transition={SPRING_SNAPPY}
+                      className="absolute bottom-0 inset-x-0 h-[2px] bg-[#C8102E]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      </section>
 
       {/* Search & toolbar */}
       <div className="py-5 border-b border-[#E2E3E0] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
@@ -330,7 +500,11 @@ export function CatalogPage() {
 
       {/* Main split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 pt-8">
-        <aside className={`${filtersOpen ? 'block' : 'hidden'} lg:block lg:col-span-3`}>
+        <aside
+          className={`${
+            filtersOpen ? 'block' : 'hidden'
+          } lg:block lg:col-span-3 lg:sticky lg:top-24 lg:self-start bg-white/80 backdrop-blur-sm border border-[#E2E2DC] p-5`}
+        >
           {filterPanel}
         </aside>
 

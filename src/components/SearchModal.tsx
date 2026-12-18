@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { CATEGORIES, TRENDING_SEARCHES } from '../shared/catalog';
 import { filterAndSortProducts } from '../shared/commerce';
-import { EASE_OUT_EXPO } from './MotionPrimitives';
+import { EASE_OUT_EXPO, useEscapeKey } from './MotionPrimitives';
 import { ProductVisual } from './ProductVisual';
 
 export function SearchModal() {
@@ -31,18 +31,7 @@ export function SearchModal() {
     }
   }, [searchOpen]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearchOpen(!searchOpen);
-      } else if (e.key === 'Escape' && searchOpen) {
-        setSearchOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [searchOpen, setSearchOpen]);
+  useEscapeKey(searchOpen, () => setSearchOpen(false));
 
   const matches = useMemo(() => {
     if (!query.trim()) return [];

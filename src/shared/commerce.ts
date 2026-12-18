@@ -232,20 +232,21 @@ export function formatNumber(value: number, locale: Locale): string {
 // Search Engine (Full-text, Synonym Expansion EN/FA, Typo-Tolerant Levenshtein)
 // ---------------------------------------------------------------------------
 const SYNONYM_GROUPS: string[][] = [
-  ['jersey', 'shirt', 'kit', 'top', 'home', 'away', 'matchday', 'پیراهن', 'تیشرت', 'کیت', 'لباس', 'فرم'],
-  ['shoe', 'shoes', 'sneaker', 'sneakers', 'runner', 'trainer', 'footwear', 'کفش', 'کتانی', 'کتونی', 'اسنیکر'],
-  ['boot', 'boots', 'cleat', 'cleats', 'stud', 'football', 'soccer', 'استوک', 'فوتبال', 'سالنی'],
-  ['jacket', 'coat', 'outerwear', 'track', 'anthem', 'windbreaker', 'کاپشن', 'گرمکن', 'ژاکت', 'سوئیشرت'],
-  ['hoodie', 'sweatshirt', 'fleece', 'pullover', 'streetwear', 'هودی', 'دورس', 'سویشرت', 'بلوز'],
+  ['jersey', 'shirt', 'kit', 'top', 'home', 'away', 'third', 'marble', 'matchday', 'پیراهن', 'تیشرت', 'کیت', 'لباس', 'فرم', 'سوم', 'کرم'],
+  ['shoe', 'shoes', 'sneaker', 'sneakers', 'runner', 'trainer', 'court', 'footwear', 'کفش', 'کتانی', 'کتونی', 'اسنیکر', 'کورت'],
+  ['boot', 'boots', 'cleat', 'cleats', 'stud', 'football', 'soccer', 'futsal', 'turf', 'indoor', 'استوک', 'فوتبال', 'سالنی', 'فوتسال', 'چمن'],
+  ['jacket', 'coat', 'parka', 'shell', 'raincoat', 'waterproof', 'outerwear', 'track', 'anthem', 'windbreaker', 'کاپشن', 'گرمکن', 'ژاکت', 'سوئیشرت', 'بارانی', 'ضدآب', 'بادگیر'],
+  ['hoodie', 'sweatshirt', 'fleece', 'pullover', 'knit', 'knitwear', 'sweater', 'merino', 'halfzip', 'streetwear', 'هودی', 'دورس', 'سویشرت', 'بلوز', 'بافت', 'پلیور', 'مرینو'],
   ['trouser', 'trousers', 'pant', 'pants', 'jogger', 'trackpant', 'شلوار', 'اسلش'],
-  ['sock', 'socks', 'care', 'cleaner', 'brush', 'kit', 'accessory', 'accessories', 'جوراب', 'مراقبت', 'واکس', 'اکسسوری'],
+  ['sock', 'socks', 'care', 'cleaner', 'brush', 'accessory', 'accessories', 'جوراب', 'مراقبت', 'واکس', 'اکسسوری'],
+  ['bag', 'duffle', 'duffel', 'weekender', 'luggage', 'travel', 'gym', 'ساک', 'کیف', 'مسافرتی', 'باشگاه', 'ورزشی'],
   ['red', 'crimson', 'burgundy', 'redcurrant', 'maroon', 'قرمز', 'زرشکی', 'عنابی'],
-  ['black', 'obsidian', 'dark', 'مشکی', 'سیاه', 'تیره'],
-  ['white', 'chalk', 'ivory', 'سفید', 'شیری'],
-  ['gold', 'champagne', 'طلایی'],
+  ['black', 'obsidian', 'charcoal', 'dark', 'مشکی', 'سیاه', 'ذغالی', 'تیره'],
+  ['white', 'chalk', 'ivory', 'emerald', 'سفید', 'شیری', 'عاجی', 'زمردی'],
+  ['gold', 'champagne', 'gum', 'طلایی', 'عسلی'],
   ['leather', 'calfskin', 'suede', 'چرم', 'چرمی', 'جیر'],
-  ['cotton', 'organic', 'پنبه', 'نخی'],
-  ['arsenal', 'gunners', 'highbury', 'cannon', 'آرسنال', 'ارسنال', 'توپچی'],
+  ['cotton', 'organic', 'wool', 'merino', 'پنبه', 'نخی', 'پشم'],
+  ['arsenal', 'gunners', 'highbury', 'ashburton', 'cannon', 'آرسنال', 'ارسنال', 'توپچی'],
 ];
 
 function expandSynonyms(token: string): string[] {
@@ -400,3 +401,45 @@ export function generateOrderNumber(): string {
 export function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
 }
+
+const STATUS_LABELS: Record<string, { en: string; fa: string }> = {
+  // Order statuses
+  pending_payment: { en: 'Pending Payment', fa: 'در انتظار پرداخت' },
+  confirmed: { en: 'Confirmed', fa: 'تأیید شده' },
+  processing: { en: 'Processing', fa: 'در حال آماده‌سازی' },
+  packed: { en: 'Packed', fa: 'بسته‌بندی شده' },
+  shipped: { en: 'Shipped', fa: 'ارسال شده' },
+  delivered: { en: 'Delivered', fa: 'تحویل داده شده' },
+  cancel_requested: { en: 'Cancel Requested', fa: 'درخواست لغو' },
+  cancelled: { en: 'Cancelled', fa: 'لغو شده' },
+  return_requested: { en: 'Return Requested', fa: 'درخواست مرجوعی' },
+  refunded: { en: 'Refunded', fa: 'مسترد شده' },
+  // Payment statuses
+  test_succeeded: { en: 'Paid (Test Mode)', fa: 'پرداخت شده (تستی)' },
+  awaiting_verification: { en: 'Awaiting Verification', fa: 'در انتظار تأیید پرداخت' },
+  cod_pending: { en: 'Cash on Delivery', fa: 'پرداخت در محل' },
+  integration_pending: { en: 'Gateway Pending', fa: 'در انتظار درگاه' },
+  paid: { en: 'Paid', fa: 'پرداخت شده' },
+  failed: { en: 'Failed', fa: 'ناموفق' },
+  // Ticket statuses
+  open: { en: 'Open', fa: 'باز' },
+  in_progress: { en: 'In Progress', fa: 'در حال بررسی' },
+  waiting_customer: { en: 'Waiting on You', fa: 'در انتظار پاسخ شما' },
+  resolved: { en: 'Resolved', fa: 'حل شده' },
+  closed: { en: 'Closed', fa: 'بسته شده' },
+  // Vendor / Application statuses
+  pending: { en: 'Pending Review', fa: 'در انتظار بررسی' },
+  approved: { en: 'Approved', fa: 'تأیید شده' },
+  rejected: { en: 'Rejected', fa: 'رد شده' },
+  allocated: { en: 'Allocated', fa: 'تخصیص یافته' },
+  // Subscription statuses
+  active: { en: 'Active', fa: 'فعال' },
+  paused: { en: 'Paused', fa: 'متوقف شده' },
+};
+
+export function formatStatusLabel(status: string, locale: Locale): string {
+  const entry = STATUS_LABELS[status];
+  if (entry) return locale === 'fa' ? entry.fa : entry.en;
+  return status.replace(/_/g, ' ');
+}
+

@@ -438,7 +438,7 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
-      allow list: if isStaff() && existing().uid is string;
+      allow list: if isStaff();
       allow create: if isVerified() && isValidId(userId) && isOwner(userId)
         && isValidUser(incoming(), userId)
         && incoming().role == 'customer'
@@ -461,7 +461,7 @@ service cloud.firestore {
 
       match /addresses/{addressId} {
         allow get: if isValidId(userId) && isValidId(addressId) && (isOwner(userId) || isStaff());
-        allow list: if isValidId(userId) && (isOwner(userId) || isStaff()) && existing().country is string;
+        allow list: if isValidId(userId) && (isOwner(userId) || isStaff());
         allow create: if isVerified() && isValidId(userId) && isValidId(addressId) && isOwner(userId)
           && isValidAddress(incoming())
           && incoming().updatedAt == request.time;
@@ -488,7 +488,7 @@ service cloud.firestore {
 
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
-      allow list: if isStaff() && existing().role is string;
+      allow list: if isStaff();
       allow create: if isSuperAdmin() && isValidId(userId)
         && isValidAdminMember(incoming(), userId)
         && incoming().createdAt == request.time
@@ -504,7 +504,7 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow get: if isValidId(productId);
-      allow list: if existing().id is string;
+      allow list: if isStaff() || (request.query.limit != null && request.query.limit <= 250);
       allow create: if isVerified() && isValidId(productId)
         && isValidProduct(incoming(), productId)
         && incoming().updatedAt == request.time
@@ -530,7 +530,7 @@ service cloud.firestore {
 
     match /inventory/{sku} {
       allow get: if isValidId(sku);
-      allow list: if existing().sku is string;
+      allow list: if isStaff() || (request.query.limit != null && request.query.limit <= 250);
       allow create: if isVerified() && isValidId(sku)
         && isValidInventory(incoming(), sku)
         && incoming().updatedAt == request.time
@@ -555,7 +555,7 @@ service cloud.firestore {
 
     match /warehouses/{warehouseId} {
       allow get: if isValidId(warehouseId) && isStaff();
-      allow list: if isStaff() && existing().code is string;
+      allow list: if isStaff();
       allow create: if isVerified() && isValidId(warehouseId)
         && isValidWarehouse(incoming(), warehouseId)
         && incoming().updatedAt == request.time
@@ -571,7 +571,7 @@ service cloud.firestore {
 
     match /stockMovements/{movementId} {
       allow get: if isValidId(movementId) && isStaff();
-      allow list: if isStaff() && existing().sku is string;
+      allow list: if isStaff();
       allow create: if isVerified() && isValidId(movementId)
         && isValidStockMovement(incoming())
         && incoming().createdAt == request.time
@@ -581,7 +581,7 @@ service cloud.firestore {
 
     match /purchaseOrders/{poId} {
       allow get: if isValidId(poId) && isStaff();
-      allow list: if isStaff() && existing().poNumber is string;
+      allow list: if isStaff();
       allow create: if isVerified() && isValidId(poId)
         && isValidPurchaseOrder(incoming())
         && incoming().createdAt == request.time
@@ -598,7 +598,7 @@ service cloud.firestore {
 
     match /vendors/{vendorId} {
       allow get: if isValidId(vendorId);
-      allow list: if existing().status is string;
+      allow list: if isStaff() || (request.query.limit != null && request.query.limit <= 250);
       allow create: if isVerified() && isValidId(vendorId)
         && isValidVendor(incoming(), vendorId)
         && incoming().updatedAt == request.time
@@ -700,7 +700,7 @@ service cloud.firestore {
 
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId);
-      allow list: if existing().productId is string;
+      allow list: if isStaff() || (request.query.limit != null && request.query.limit <= 100);
       allow create: if isVerified() && isValidId(reviewId)
         && isValidReview(incoming())
         && incoming().userId == request.auth.uid
@@ -720,7 +720,7 @@ service cloud.firestore {
 
     match /questions/{questionId} {
       allow get: if isValidId(questionId);
-      allow list: if existing().productId is string;
+      allow list: if isStaff() || (request.query.limit != null && request.query.limit <= 100);
       allow create: if isVerified() && isValidId(questionId)
         && isValidQuestion(incoming())
         && incoming().userId == request.auth.uid
@@ -741,7 +741,7 @@ service cloud.firestore {
     match /coupons/{couponId} {
       // Exact-code lookup only; listing restricted to staff to prevent scraping
       allow get: if isValidId(couponId);
-      allow list: if isStaff() && existing().code is string;
+      allow list: if isStaff();
       allow create: if isVerified() && isValidId(couponId)
         && isValidCoupon(incoming(), couponId)
         && incoming().updatedAt == request.time
@@ -757,7 +757,7 @@ service cloud.firestore {
 
     match /campaigns/{campaignId} {
       allow get: if isValidId(campaignId);
-      allow list: if existing().id is string;
+      allow list: if isStaff() || (request.query.limit != null && request.query.limit <= 250);
       allow create: if isVerified() && isValidId(campaignId)
         && isValidCampaign(incoming(), campaignId)
         && incoming().updatedAt == request.time
@@ -841,7 +841,7 @@ service cloud.firestore {
 
     match /cmsConfig/{docId} {
       allow get: if isValidId(docId);
-      allow list: if existing().updatedAt is timestamp;
+      allow list: if isStaff();
       allow create, update: if isVerified() && isValidId(docId)
         && isValidCmsConfig(incoming())
         && canManageMarketing()
@@ -851,7 +851,7 @@ service cloud.firestore {
 
     match /newsletter/{subId} {
       allow get: if isValidId(subId) && isStaff();
-      allow list: if isStaff() && existing().email is string;
+      allow list: if isStaff();
       allow create: if isValidId(subId)
         && isValidNewsletter(incoming())
         && incoming().createdAt == request.time;
@@ -861,7 +861,7 @@ service cloud.firestore {
 
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isStaff();
-      allow list: if isStaff() && existing().action is string;
+      allow list: if isStaff();
       allow create: if isVerified() && isValidId(logId)
         && isStaff()
         && isValidAuditLog(incoming())

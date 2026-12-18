@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { GoogleGenAI } from '@google/genai';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
@@ -10,6 +11,7 @@ import {
   BASELINE_COUPONS,
   BASELINE_PRODUCTS,
   CATEGORIES,
+  HERO_IMAGE_URL,
   STORE_POLICIES_TEXT,
   VALID_CATEGORY_IDS,
 } from './src/shared/catalog.ts';
@@ -61,6 +63,13 @@ function rateLimit(bucket: string, maxRequests: number, windowMs: number) {
     }
     hits.push(now);
     rateBuckets.set(key, hits);
+    if (rateBuckets.size > 1000) {
+      for (const [k, stamps] of rateBuckets.entries()) {
+        if (stamps.length === 0 || now - stamps[stamps.length - 1] > 300_000) {
+          rateBuckets.delete(k);
+        }
+      }
+    }
     next();
   };
 }
@@ -162,25 +171,46 @@ async function loadAuthoritativeCatalog(idToken?: string): Promise<{
   const inventoryBySku: Record<string, InventoryRecord> = {};
   if (!fbConfig) return { products: Array.from(merged.values()), inventoryBySku };
 
-  const headers: Record<string, string> = {};
-  if (idToken) headers.Authorization = `Bearer ${idToken}`;
   const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     fbConfig.projectId,
   )}/databases/${encodeURIComponent(fbConfig.firestoreDatabaseId)}/documents`;
 
+  const runBoundedQuery = async (collectionId: string, maxRows: number) => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    const resp = await fetch(`${base}:runQuery`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          limit: maxRows,
+        },
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return [] as Array<Record<string, unknown>>;
+    const rows = (await resp.json()) as Array<{
+      document?: { fields?: Record<string, Record<string, unknown>> };
+    }>;
+    const docs: Array<Record<string, unknown>> = [];
+    for (const row of rows) {
+      const fields = row.document?.fields;
+      if (!fields) continue;
+      const obj: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(fields)) obj[k] = fromFirestoreValue(v);
+      docs.push(obj);
+    }
+    return docs;
+  };
+
   const [prodRes, invRes] = await Promise.allSettled([
-    fetch(`${base}/products?pageSize=60`, { headers, signal: AbortSignal.timeout(4000) }),
-    fetch(`${base}/inventory?pageSize=120`, { headers, signal: AbortSignal.timeout(4000) }),
+    runBoundedQuery('products', 100),
+    runBoundedQuery('inventory', 200),
   ]);
 
-  if (prodRes.status === 'fulfilled' && prodRes.value.ok) {
-    const json = (await prodRes.value.json()) as {
-      documents?: Array<{ fields?: Record<string, Record<string, unknown>> }>;
-    };
-    for (const doc of json.documents ?? []) {
-      if (!doc.fields) continue;
-      const obj: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(doc.fields)) obj[k] = fromFirestoreValue(v);
+  if (prodRes.status === 'fulfilled') {
+    for (const obj of prodRes.value) {
       const p = obj as unknown as Product;
       if (
         p?.id &&
@@ -188,19 +218,18 @@ async function loadAuthoritativeCatalog(idToken?: string): Promise<{
         VALID_CATEGORY_IDS.includes(p.category) &&
         !p.id.startsWith('kvn-')
       ) {
-        merged.set(p.id, p);
+        const baseline = merged.get(p.id);
+        const resolvedImage =
+          !p.imageUrl || (p.imageUrl === HERO_IMAGE_URL && baseline?.imageUrl && baseline.imageUrl !== HERO_IMAGE_URL)
+            ? baseline?.imageUrl
+            : p.imageUrl;
+        merged.set(p.id, { ...p, imageUrl: resolvedImage });
       }
     }
   }
 
-  if (invRes.status === 'fulfilled' && invRes.value.ok) {
-    const json = (await invRes.value.json()) as {
-      documents?: Array<{ fields?: Record<string, Record<string, unknown>> }>;
-    };
-    for (const doc of json.documents ?? []) {
-      if (!doc.fields) continue;
-      const obj: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(doc.fields)) obj[k] = fromFirestoreValue(v);
+  if (invRes.status === 'fulfilled') {
+    for (const obj of invRes.value) {
       const rec = obj as unknown as InventoryRecord;
       if (rec?.sku) inventoryBySku[rec.sku] = rec;
     }
@@ -458,6 +487,14 @@ app.post('/api/v1/payments/intents', rateLimit('payments', 30, 60_000), async (r
 
   intentsById.set(id, intent);
   intentIdByIdempotency.set(scopedKey, id);
+  if (intentsById.size > 2000) {
+    let removed = 0;
+    for (const [oldId, oldIntent] of intentsById.entries()) {
+      intentsById.delete(oldId);
+      intentIdByIdempotency.delete(`${oldIntent.userId}:${oldIntent.idempotencyKey}`);
+      if (++removed >= 500) break;
+    }
+  }
   res.status(201).json({ intent, quote });
 });
 
@@ -792,9 +829,157 @@ app.get('/sitemap.xml', (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Zero-dependency Brotli / Gzip response compression middleware
+// ---------------------------------------------------------------------------
+const COMPRESSIBLE_RE =
+  /^(text\/|application\/(javascript|json|xml|manifest\+json)|image\/svg\+xml)/i;
+
+function appendVary(res: Response, value: string) {
+  const existing = res.getHeader('Vary');
+  if (!existing) {
+    res.setHeader('Vary', value);
+    return;
+  }
+  const list = String(existing)
+    .split(',')
+    .map((v) => v.trim().toLowerCase());
+  if (!list.includes(value.toLowerCase())) {
+    res.setHeader('Vary', `${existing}, ${value}`);
+  }
+}
+
+function createCompressionMiddleware() {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'HEAD') {
+      next();
+      return;
+    }
+    const accept = String(req.headers['accept-encoding'] ?? '');
+    const encoding: 'br' | 'gzip' | null = /\bbr\b/i.test(accept)
+      ? 'br'
+      : /\bgzip\b/i.test(accept)
+      ? 'gzip'
+      : null;
+    if (!encoding) {
+      next();
+      return;
+    }
+
+    let decided = false;
+    let compressor: zlib.BrotliCompress | zlib.Gzip | null = null;
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+
+    const shouldCompress = (): boolean => {
+      if (res.statusCode === 204 || res.statusCode === 304) return false;
+      if (res.getHeader('Content-Encoding')) return false;
+      const cacheControl = String(res.getHeader('Cache-Control') ?? '');
+      if (/\bno-transform\b/i.test(cacheControl)) return false;
+      const contentType = String(res.getHeader('Content-Type') ?? '');
+      if (!COMPRESSIBLE_RE.test(contentType)) return false;
+      const lenHeader = res.getHeader('Content-Length');
+      if (lenHeader !== undefined && Number(lenHeader) < 1024) return false;
+      return true;
+    };
+
+    const ensureStream = () => {
+      if (decided) return compressor;
+      decided = true;
+      if (!shouldCompress()) return null;
+
+      appendVary(res, 'Accept-Encoding');
+      res.setHeader('Content-Encoding', encoding);
+      res.removeHeader('Content-Length');
+
+      compressor =
+        encoding === 'br'
+          ? zlib.createBrotliCompress({
+              params: {
+                [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
+              },
+            })
+          : zlib.createGzip({ level: 6 });
+
+      compressor.on('data', (chunk: Buffer) => {
+        origWrite(chunk);
+      });
+      compressor.on('end', () => {
+        origEnd();
+      });
+      compressor.on('error', () => {
+        res.destroy();
+      });
+      return compressor;
+    };
+
+    res.write = ((
+      chunk: unknown,
+      encodingOrCb?: BufferEncoding | ((error: Error | null | undefined) => void),
+      cb?: (error: Error | null | undefined) => void,
+    ): boolean => {
+      const stream = ensureStream();
+      if (!stream) {
+        return origWrite(chunk as string, encodingOrCb as BufferEncoding, cb);
+      }
+      if (typeof encodingOrCb === 'function') {
+        return stream.write(chunk as string | Buffer, encodingOrCb);
+      }
+      if (typeof encodingOrCb === 'string') {
+        return stream.write(chunk as string | Buffer, encodingOrCb, cb);
+      }
+      return stream.write(chunk as string | Buffer, cb);
+    }) as Response['write'];
+
+    res.end = ((
+      chunk?: unknown,
+      encodingOrCb?: BufferEncoding | (() => void),
+      cb?: () => void,
+    ): Response => {
+      const hasChunk = chunk !== undefined && chunk !== null && typeof chunk !== 'function';
+      if (!decided && hasChunk) {
+        const size = Buffer.isBuffer(chunk)
+          ? chunk.byteLength
+          : typeof chunk === 'string'
+          ? Buffer.byteLength(chunk, typeof encodingOrCb === 'string' ? encodingOrCb : 'utf8')
+          : 0;
+        if (size < 1024 && res.getHeader('Content-Length') === undefined) {
+          decided = true;
+          return origEnd(chunk as string, encodingOrCb as BufferEncoding, cb);
+        }
+      }
+      const stream = ensureStream();
+      if (!stream) {
+        return origEnd(chunk as string, encodingOrCb as BufferEncoding, cb);
+      }
+      if (typeof chunk === 'function') {
+        stream.end();
+        chunk();
+        return res;
+      }
+      if (typeof encodingOrCb === 'function') {
+        stream.end(chunk as string | Buffer, encodingOrCb);
+        return res;
+      }
+      if (typeof encodingOrCb === 'string') {
+        stream.end(chunk as string | Buffer, encodingOrCb, cb);
+        return res;
+      }
+      stream.end(chunk as string | Buffer, cb);
+      return res;
+    }) as Response['end'];
+
+    next();
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Static & Vite Dev Middleware
 // ---------------------------------------------------------------------------
+const IMAGE_BASE_DIR = path.join(DIST_DIR, 'src', 'assets', 'images');
+const SAFE_IMAGE_RE = /^\/src\/assets\/images\/([a-zA-Z0-9_-]+)\.jpg$/;
+
 async function startServer() {
+  app.disable('x-powered-by');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(DIST_DIR);
 
   if (!isProd) {
@@ -805,8 +990,59 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(DIST_DIR));
-    app.get('/{*splat}', (_req, res) => {
+    app.use(createCompressionMiddleware());
+
+    // Serve WebP sibling transparently when browser advertises Accept: image/webp
+    app.get(SAFE_IMAGE_RE, (req, res, next) => {
+      if (!String(req.headers.accept ?? '').includes('image/webp')) {
+        next();
+        return;
+      }
+      const match = SAFE_IMAGE_RE.exec(req.path);
+      if (!match) {
+        next();
+        return;
+      }
+      const webpPath = path.resolve(IMAGE_BASE_DIR, `${match[1]}.webp`);
+      if (!webpPath.startsWith(IMAGE_BASE_DIR + path.sep) || !fs.existsSync(webpPath)) {
+        next();
+        return;
+      }
+      appendVary(res, 'Accept');
+      res.setHeader('Content-Type', 'image/webp');
+      res.setHeader('Cache-Control', 'public, max-age=2592000, stale-while-revalidate=86400');
+      res.sendFile(webpPath);
+    });
+
+    app.use(
+      express.static(DIST_DIR, {
+        index: false,
+        etag: true,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.endsWith('/index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (normalized.includes('/assets/')) {
+            if (normalized.includes('/src/assets/images/')) {
+              appendVary(res, 'Accept');
+              res.setHeader(
+                'Cache-Control',
+                'public, max-age=2592000, stale-while-revalidate=86400',
+              );
+            } else {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            }
+          }
+        },
+      }),
+    );
+
+    app.use((req, res, next) => {
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(DIST_DIR, 'index.html'));
     });
   }

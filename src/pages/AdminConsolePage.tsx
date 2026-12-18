@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   BarChart3,
   Boxes,
   Building2,
   ClipboardList,
+  Clock,
+  Command,
   Download,
   FileText,
   LifeBuoy,
@@ -13,16 +17,23 @@ import {
   MessageSquare,
   Package,
   RefreshCw,
+  Search,
   Settings,
   Shield,
   Store,
   Users,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -33,6 +44,8 @@ import {
   collection,
   doc,
   getDocs,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -44,6 +57,13 @@ import { useStore } from '../store/useStore';
 import { STAFF_ROLE_LABELS } from '../shared/catalog';
 import { sanitizeId } from '../shared/commerce';
 import { SeoHead } from '../components/SeoHead';
+import {
+  EASE_OUT_EXPO,
+  SPRING_SNAPPY,
+  SpotlightBox,
+  useBodyScrollLock,
+  useEscapeKey,
+} from '../components/MotionPrimitives';
 import { AdminCatalogOps } from '../components/admin/AdminCatalogOps';
 import { AdminGrowthCms } from '../components/admin/AdminGrowthCms';
 import type {
@@ -104,7 +124,15 @@ function toDate(val: unknown): Date | null {
 
 function downloadCsv(filename: string, rows: string[][]) {
   const escaped = rows
-    .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+    .map((r) =>
+      r
+        .map((cell) => {
+          const raw = String(cell ?? '');
+          const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+          return `"${safe.replace(/"/g, '""')}"`;
+        })
+        .join(','),
+    )
     .join('\n');
   const blob = new Blob([escaped], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -141,7 +169,7 @@ const PAYMENT_STATUSES: PaymentStatus[] = [
 
 export function AdminConsolePage() {
   const { user, profile, staffRole, isStaff, isAdmin, isSuperAdmin, authReady, signingIn, signInWithGoogle } = useAuth();
-  const { t, locale, setLocale, money, num, formatDate } = useI18n();
+  const { t, locale, isRtl, setLocale, money, num, formatDate } = useI18n();
   const {
     navigate,
     allProducts,
@@ -155,6 +183,8 @@ export function AdminConsolePage() {
 
   const [tab, setTab] = useState<ConsoleTab>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -231,22 +261,22 @@ export function AdminConsolePage() {
     setLoading(true);
     try {
       const results = await Promise.allSettled([
-        getDocs(collection(db, 'orders')),
-        getDocs(collection(db, 'inventory')),
-        getDocs(collection(db, 'warehouses')),
-        getDocs(collection(db, 'purchaseOrders')),
-        getDocs(collection(db, 'stockMovements')),
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'vendorApplications')),
-        getDocs(collection(db, 'vendorOrders')),
-        getDocs(collection(db, 'coupons')),
-        getDocs(collection(db, 'campaigns')),
-        getDocs(collection(db, 'newsletter')),
-        getDocs(collection(db, 'reviews')),
-        getDocs(collection(db, 'questions')),
-        getDocs(collection(db, 'supportTickets')),
-        getDocs(collection(db, 'admins')),
-        getDocs(collection(db, 'auditLogs')),
+        getDocs(query(collection(db, 'orders'), limit(250))),
+        getDocs(query(collection(db, 'inventory'), limit(250))),
+        getDocs(query(collection(db, 'warehouses'), limit(250))),
+        getDocs(query(collection(db, 'purchaseOrders'), limit(250))),
+        getDocs(query(collection(db, 'stockMovements'), limit(250))),
+        getDocs(query(collection(db, 'users'), limit(250))),
+        getDocs(query(collection(db, 'vendorApplications'), limit(250))),
+        getDocs(query(collection(db, 'vendorOrders'), limit(250))),
+        getDocs(query(collection(db, 'coupons'), limit(250))),
+        getDocs(query(collection(db, 'campaigns'), limit(250))),
+        getDocs(query(collection(db, 'newsletter'), limit(250))),
+        getDocs(query(collection(db, 'reviews'), limit(250))),
+        getDocs(query(collection(db, 'questions'), limit(250))),
+        getDocs(query(collection(db, 'supportTickets'), limit(250))),
+        getDocs(query(collection(db, 'admins'), limit(250))),
+        getDocs(query(collection(db, 'auditLogs'), limit(250))),
       ]);
 
       const read = <T,>(idx: number): T[] => {
@@ -291,6 +321,39 @@ export function AdminConsolePage() {
     }
   }, [authReady, isStaff, loadConsoleData]);
 
+  // Global Cmd+K / Ctrl+K command palette shortcut for staff
+  useEffect(() => {
+    if (!isStaff) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdQuery('');
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isStaff]);
+
+  useEscapeKey(cmdOpen, () => setCmdOpen(false));
+  useEscapeKey(sidebarOpen, () => setSidebarOpen(false));
+  useBodyScrollLock(cmdOpen || sidebarOpen);
+
+  const exportOrdersCsv = useCallback(() => {
+    downloadCsv('arsenal-orders.csv', [
+      ['OrderNumber', 'Email', 'Status', 'PaymentStatus', 'TestMode', 'TotalUSD', 'Currency'],
+      ...orders.map((o) => [
+        o.orderNumber,
+        o.customerEmail,
+        o.status,
+        o.paymentStatus,
+        String(o.isTestMode),
+        (o.totalCents / 100).toFixed(2),
+        o.currency,
+      ]),
+    ]);
+  }, [orders]);
+
   // -------------------- Analytics (Strictly Measured from Firestore) --------------------
   const analytics = useMemo(() => {
     const cutoff = Date.now() - rangeDays * 86400 * 1000;
@@ -305,6 +368,33 @@ export function AdminConsolePage() {
     const openTickets = tickets.filter((tk) => tk.status !== 'resolved' && tk.status !== 'closed').length;
     const lowStock = inventory.filter((r) => r.availableStock <= r.lowStockThreshold).length;
     const pendingApps = applications.filter((a) => a.status === 'pending').length;
+    const awaitingPayment = orders.filter(
+      (o) => o.paymentStatus === 'awaiting_verification' || o.paymentStatus === 'pending',
+    ).length;
+
+    // Order status distribution (from orders in range)
+    const statusColors: Record<string, string> = {
+      delivered: '#135D3B',
+      confirmed: '#111214',
+      processing: '#8C723C',
+      shipped: '#2E3239',
+      pending_payment: '#8F5B00',
+      cancel_requested: '#C8102E',
+      cancelled: '#55585E',
+      return_requested: '#A20C24',
+      refunded: '#787C82',
+    };
+    const statusMap = new Map<string, number>();
+    for (const o of inRange) {
+      statusMap.set(o.status, (statusMap.get(o.status) ?? 0) + 1);
+    }
+    const statusBreakdown = Array.from(statusMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([status, count]) => ({
+        status,
+        count,
+        color: statusColors[status] ?? '#55585E',
+      }));
 
     // Revenue by day
     const dayMap = new Map<string, number>();
@@ -342,6 +432,8 @@ export function AdminConsolePage() {
       openTickets,
       lowStock,
       pendingApps,
+      awaitingPayment,
+      statusBreakdown,
       revenueByDay,
       revenueByCategory,
     };
@@ -476,7 +568,7 @@ export function AdminConsolePage() {
   // -------------------- Auth Gate --------------------
   if (!authReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F7F7F5] text-xs text-[#585B60]">
+      <div className="min-h-screen flex items-center justify-center bg-[#0A0B0D] bg-grid-dark text-xs text-white/70">
         {t('Verifying session...', 'در حال بررسی نشست...')}
       </div>
     );
@@ -484,15 +576,20 @@ export function AdminConsolePage() {
 
   if (!user || !isStaff) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F7F7F5] p-6">
+      <div className="min-h-screen flex items-center justify-center bg-[#0A0B0D] bg-grid-dark p-6 relative overflow-hidden">
         <SeoHead title={t('Operations Console — Arsenal', 'پنل عملیات — آرسنال')} />
-        <div className="w-full max-w-md bg-white border border-[#E3E3DF] p-8 space-y-5 text-center">
-          <Shield className="w-6 h-6 mx-auto text-[#C8102E]" />
-          <div className="space-y-2">
-            <h1 className="font-display text-2xl font-bold uppercase text-[#111214]">
-              {t('Arsenal Operations Console', 'پنل مدیریت عملیات آرسنال')}
+        <div className="corner-tick relative w-full max-w-md bg-[#111317] border border-white/15 p-8 md:p-10 space-y-6 text-center text-white shadow-2xl">
+          <div className="space-y-3">
+            <p className="font-display text-2xl font-bold uppercase tracking-[0.2em] text-[#C8102E]">
+              {t('ARSENAL.', 'آرسنال.')}
+            </p>
+            <div className="w-10 h-10 mx-auto border border-white/15 bg-white/[0.04] flex items-center justify-center">
+              <Shield className="w-5 h-5 text-[#C8102E]" />
+            </div>
+            <h1 className="font-display text-2xl font-bold uppercase text-white">
+              {t('Operations Console', 'پنل مدیریت عملیات')}
             </h1>
-            <p className="text-xs text-[#55585E] leading-relaxed">
+            <p className="text-xs text-[#A9ADB6] leading-relaxed">
               {!user
                 ? t('Sign in with an authorized staff Google account to access orders, inventory, CMS, and analytics.', 'برای دسترسی به سفارش‌ها، انبار، محتوا و گزارش‌ها با حساب کارمندی مجاز وارد شوید.')
                 : t('Your current account does not hold a staff role. Request assignment from a Super Administrator.', 'حساب فعلی شما نقش کارمندی ندارد. از مدیر کل درخواست دسترسی نمایید.')}
@@ -505,20 +602,20 @@ export function AdminConsolePage() {
                 type="button"
                 disabled={signingIn}
                 onClick={() => void signInWithGoogle()}
-                className="w-full py-2.5 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] disabled:opacity-60"
+                className="btn-sheen w-full py-3 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] disabled:opacity-60 transition-colors"
               >
                 {signingIn ? t('Signing in...', 'در حال اتصال به گوگل...') : t('Sign in with Google', 'ورود با گوگل')}
               </button>
             </div>
           ) : (
-            <p className="text-[11px] font-mono-num text-[#787C82]">{user.email}</p>
+            <p className="text-[11px] font-mono-num text-[#A9ADB6] border-y border-white/10 py-2">{user.email}</p>
           )}
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="inline-flex items-center gap-1.5 text-xs text-[#585B60] hover:text-[#141517] underline underline-offset-4"
+            className="inline-flex items-center gap-1.5 text-xs text-[#A9ADB6] hover:text-white underline underline-offset-4 transition-colors"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            {isRtl ? <ArrowRight className="w-3.5 h-3.5" /> : <ArrowLeft className="w-3.5 h-3.5" />}
             {t('Return to storefront', 'بازگشت به فروشگاه')}
           </button>
         </div>
@@ -526,193 +623,319 @@ export function AdminConsolePage() {
     );
   }
 
-  const navItems: Array<{ id: ConsoleTab; label: string; icon: React.ComponentType<{ className?: string }>; count?: number }> = [
-    { id: 'overview', label: t('Overview', 'نمای کلی'), icon: BarChart3 },
-    { id: 'orders', label: t('Orders', 'سفارش‌ها'), icon: ClipboardList, count: orders.length },
-    { id: 'products', label: t('Products', 'محصولات'), icon: Package, count: allProducts.length },
-    { id: 'inventory', label: t('Inventory', 'موجودی'), icon: Boxes, count: analytics.lowStock || undefined },
-    { id: 'warehouses', label: t('Warehouses', 'انبارها'), icon: Building2 },
-    { id: 'customers', label: t('Customers', 'مشتریان'), icon: Users, count: customers.length },
-    { id: 'vendors', label: t('Vendors', 'فروشندگان'), icon: Store, count: analytics.pendingApps || undefined },
-    { id: 'marketing', label: t('Marketing', 'بازاریابی'), icon: Megaphone },
-    { id: 'moderation', label: t('Reviews & Q&A', 'دیدگاه‌ها'), icon: MessageSquare },
-    { id: 'support', label: t('Support Desk', 'پشتیبانی'), icon: LifeBuoy, count: analytics.openTickets || undefined },
-    { id: 'cms', label: t('CMS & Home', 'صفحه اصلی'), icon: FileText },
-    { id: 'staff', label: t('Staff & RBAC', 'دسترسی‌ها'), icon: Shield },
-    { id: 'audit', label: t('Audit Logs', 'گزارش رویداد'), icon: FileText },
-    { id: 'system', label: t('Integrations', 'یکپارچه‌سازی'), icon: Settings },
+  type NavGroup = 'operations' | 'catalog' | 'growth' | 'system';
+  const navGroups: Array<{ id: NavGroup; label: string }> = [
+    { id: 'operations', label: t('Operations', 'عملیات') },
+    { id: 'catalog', label: t('Catalog & Stock', 'کاتالوگ و انبار') },
+    { id: 'growth', label: t('Growth & CX', 'رشد و مشتریان') },
+    { id: 'system', label: t('System', 'سیستم') },
+  ];
+
+  const navItems: Array<{
+    id: ConsoleTab;
+    group: NavGroup;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    count?: number;
+    alert?: boolean;
+  }> = [
+    { id: 'overview', group: 'operations', label: t('Overview', 'نمای کلی'), icon: BarChart3 },
+    { id: 'orders', group: 'operations', label: t('Orders', 'سفارش‌ها'), icon: ClipboardList, count: orders.length },
+    { id: 'vendors', group: 'operations', label: t('Vendors', 'فروشندگان'), icon: Store, count: analytics.pendingApps || undefined, alert: analytics.pendingApps > 0 },
+    { id: 'products', group: 'catalog', label: t('Products', 'محصولات'), icon: Package, count: allProducts.length },
+    { id: 'inventory', group: 'catalog', label: t('Inventory', 'موجودی'), icon: Boxes, count: analytics.lowStock || undefined, alert: analytics.lowStock > 0 },
+    { id: 'warehouses', group: 'catalog', label: t('Warehouses', 'انبارها'), icon: Building2 },
+    { id: 'customers', group: 'growth', label: t('Customers', 'مشتریان'), icon: Users, count: customers.length },
+    { id: 'marketing', group: 'growth', label: t('Marketing', 'بازاریابی'), icon: Megaphone },
+    { id: 'moderation', group: 'growth', label: t('Reviews & Q&A', 'دیدگاه‌ها'), icon: MessageSquare },
+    { id: 'support', group: 'growth', label: t('Support Desk', 'پشتیبانی'), icon: LifeBuoy, count: analytics.openTickets || undefined, alert: analytics.openTickets > 0 },
+    { id: 'cms', group: 'system', label: t('CMS & Home', 'صفحه اصلی'), icon: FileText },
+    { id: 'staff', group: 'system', label: t('Staff & RBAC', 'دسترسی‌ها'), icon: Shield },
+    { id: 'audit', group: 'system', label: t('Audit Logs', 'گزارش رویداد'), icon: FileText },
+    { id: 'system', group: 'system', label: t('Integrations', 'یکپارچه‌سازی'), icon: Settings },
   ];
 
   const activeNav = navItems.find((n) => n.id === tab);
 
+  const normalizedCmd = cmdQuery.trim().toLowerCase();
+  const cmdTabs = navItems.filter(
+    (item) => !normalizedCmd || item.label.toLowerCase().includes(normalizedCmd) || item.id.includes(normalizedCmd),
+  );
+  const cmdOrders = normalizedCmd
+    ? orders
+        .filter(
+          (o) =>
+            o.orderNumber.toLowerCase().includes(normalizedCmd) ||
+            o.customerEmail.toLowerCase().includes(normalizedCmd) ||
+            o.customerName.toLowerCase().includes(normalizedCmd),
+        )
+        .slice(0, 5)
+    : [];
+  const cmdProducts = normalizedCmd
+    ? allProducts
+        .filter(
+          (p) =>
+            p.titleEn.toLowerCase().includes(normalizedCmd) ||
+            p.titleFa.toLowerCase().includes(normalizedCmd) ||
+            p.variants.some((v) => v.sku.toLowerCase().includes(normalizedCmd)),
+        )
+        .slice(0, 5)
+    : [];
+
+  const renderSidebarNav = (mobile: boolean) => (
+    <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto admin-scroll text-xs">
+      {navGroups.map((group) => {
+        const items = navItems.filter((n) => n.group === group.id);
+        return (
+          <div key={group.id} className="space-y-1">
+            <p className="px-3 text-[10px] tracking-[0.14em] uppercase text-[#787C82] font-medium">
+              {group.label}
+            </p>
+            {items.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setTab(item.id);
+                    if (mobile) setSidebarOpen(false);
+                  }}
+                  className={`relative w-full flex items-center justify-between px-3 py-2 text-start transition-colors ${
+                    active
+                      ? 'bg-white/[0.08] text-white font-medium'
+                      : 'text-[#A9ADB6] hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  {active && !mobile && (
+                    <motion.span
+                      layoutId="admin-nav-rail"
+                      transition={SPRING_SNAPPY}
+                      className="absolute start-0 inset-y-0 w-[3px] bg-[#C8102E]"
+                    />
+                  )}
+                  {active && mobile && (
+                    <span className="absolute start-0 inset-y-0 w-[3px] bg-[#C8102E]" />
+                  )}
+                  <span className="inline-flex items-center gap-2.5 truncate">
+                    <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#C8102E]' : ''}`} />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.count !== undefined && item.count > 0 && (
+                    <span
+                      className={`font-mono-num text-[11px] ${
+                        item.alert ? 'text-[#F0566F] font-medium' : active ? 'text-white/80' : 'text-[#787C82]'
+                      }`}
+                    >
+                      {num(item.count)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })}
+    </nav>
+  );
+
+  const tooltipStyle = {
+    contentStyle: {
+      backgroundColor: '#0A0B0D',
+      border: '1px solid rgba(255,255,255,0.14)',
+      borderRadius: 0,
+      color: '#FFFFFF',
+      fontSize: '12px',
+    },
+    labelStyle: { color: '#A9ADB6', marginBottom: 4 },
+    itemStyle: { color: '#FFFFFF' },
+  };
+
   return (
-    <div className="min-h-screen flex bg-[#F7F7F5] text-[#141517]">
+    <div className="min-h-screen flex bg-[#F5F5F2] text-[#141517]">
       <SeoHead title={`${activeNav?.label ?? 'Console'} — ${t('Arsenal Operations', 'مدیریت آرسنال')}`} />
 
-      {/* Sidebar (Desktop) */}
-      <aside className="hidden lg:flex w-60 shrink-0 flex-col bg-white border-e border-[#E3E3DF]">
-        <div className="h-14 px-5 border-b border-[#E3E3DF] flex items-center justify-between">
-          <button type="button" onClick={() => navigate('/')} className="font-display text-xl font-bold uppercase tracking-wider text-[#C8102E]">
+      {/* Sidebar (Desktop Obsidian Pro) */}
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-[#0A0B0D] text-white border-e border-white/10 sticky top-0 h-screen">
+        <div className="h-14 px-5 border-b border-white/10 flex items-center justify-between shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="font-display text-xl font-bold uppercase tracking-[0.14em] text-white hover:text-[#C8102E] transition-colors"
+          >
             {t('ARSENAL', 'آرسنال')}
+            <span className="text-[#C8102E]">.</span>
           </button>
-          <span className="text-[11px] text-[#787C82]">{t('Console', 'عملیات')}</span>
+          <span className="text-[10px] tracking-[0.14em] uppercase text-[#787C82]">
+            {t('Console', 'عملیات')}
+          </span>
         </div>
-        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto text-xs">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2 text-start transition-colors ${
-                  active ? 'bg-[#141517] text-white font-medium' : 'text-[#585B60] hover:bg-[#F7F7F5] hover:text-[#141517]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2.5 truncate">
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.count !== undefined && item.count > 0 && (
-                  <span className={`font-mono-num text-[11px] ${active ? 'text-[#D8DAD7]' : 'text-[#787C82]'}`}>
-                    {num(item.count)}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="p-4 border-t border-[#E2E3E0] text-xs space-y-2">
-          <p className="font-medium truncate">{profile?.displayName || user.email}</p>
+        {renderSidebarNav(false)}
+        <div className="p-4 border-t border-white/10 text-xs space-y-2 shrink-0 bg-white/[0.02]">
+          <p className="font-medium text-white truncate">{profile?.displayName || user.email}</p>
           <p className="text-[11px] text-[#787C82] truncate">
             {staffRole ? (locale === 'fa' ? STAFF_ROLE_LABELS[staffRole].fa : STAFF_ROLE_LABELS[staffRole].en) : ''}
           </p>
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="inline-flex items-center gap-1.5 text-[11px] text-[#C8102E] hover:underline"
+            className="inline-flex items-center gap-1.5 text-[11px] text-[#F0566F] hover:text-white transition-colors pt-0.5"
           >
-            <ArrowLeft className="w-3 h-3" />
+            {isRtl ? <ArrowRight className="w-3 h-3" /> : <ArrowLeft className="w-3 h-3" />}
             {t('Back to storefront', 'بازگشت به فروشگاه')}
           </button>
         </div>
       </aside>
 
       {/* Mobile Sidebar */}
-      {sidebarOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-[#111214]/40" onClick={() => setSidebarOpen(false)} />
-          <aside className="relative z-10 w-64 bg-white h-full border-e border-[#E3E3DF] flex flex-col">
-            <div className="h-14 px-4 border-b border-[#E3E3DF] flex items-center justify-between">
-              <span className="font-display text-xl font-bold uppercase tracking-wider text-[#C8102E]">{t('ARSENAL', 'آرسنال')}</span>
-              <button type="button" onClick={() => setSidebarOpen(false)}><X className="w-4 h-4" /></button>
-            </div>
-            <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto text-xs">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setTab(item.id);
-                      setSidebarOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-start ${
-                      tab === item.id ? 'bg-[#141517] text-white font-medium' : 'text-[#585B60]'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
-          </aside>
-        </div>
-      )}
+      <AnimatePresence>
+        {sidebarOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 bg-[#0A0B0D]/70"
+              onClick={() => setSidebarOpen(false)}
+            />
+            <motion.aside
+              initial={{ x: isRtl ? '100%' : '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: isRtl ? '100%' : '-100%' }}
+              transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
+              className="relative z-10 w-64 bg-[#0A0B0D] text-white h-full border-e border-white/10 flex flex-col"
+            >
+              <div className="h-14 px-4 border-b border-white/10 flex items-center justify-between shrink-0">
+                <span className="font-display text-xl font-bold uppercase tracking-[0.14em] text-white">
+                  {t('ARSENAL', 'آرسنال')}
+                  <span className="text-[#C8102E]">.</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-label={t('Close menu', 'بستن منو')}
+                  className="text-[#A9ADB6] hover:text-white p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {renderSidebarNav(true)}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Workspace Main */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 bg-white border-b border-[#E2E3E0] px-4 md:px-6 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 text-xs">
-            <button type="button" onClick={() => setSidebarOpen(true)} className="lg:hidden p-1.5" aria-label={t('Menu', 'منو')}>
+        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-[#E3E3DF] px-4 md:px-6 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 text-xs min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="lg:hidden p-1.5 text-[#111214]"
+              aria-label={t('Menu', 'منو')}
+            >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="text-[#787C82]">{t('Operations', 'عملیات')}</span>
-            <span className="text-[#C9CBC6]">/</span>
-            <span className="font-medium text-[#141517]">{activeNav?.label}</span>
+            <span className="text-[#787C82] hidden sm:inline">{t('Operations', 'عملیات')}</span>
+            <span className="text-[#C9CBC6] hidden sm:inline">/</span>
+            <span className="font-medium text-[#111214] truncate">{activeNav?.label}</span>
           </div>
-          <div className="flex items-center gap-3 text-xs">
+
+          <div className="flex items-center gap-2 sm:gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setCmdQuery('');
+                setCmdOpen(true);
+              }}
+              className="inline-flex items-center justify-between gap-3 px-3 py-1.5 border border-[#E3E3DF] bg-[#F8F8F6] hover:border-[#111214] text-[#55585E] hover:text-[#111214] transition-colors sm:min-w-[200px]"
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Search className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline truncate">{t('Quick jump...', 'جستجوی سریع...')}</span>
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-0.5 font-mono-num text-[10px] text-[#787C82] border border-[#D8DAD7] bg-white px-1.5 py-0.5">
+                <Command className="w-2.5 h-2.5" />K
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => void refreshAll()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#E2E3E0] hover:bg-[#F7F7F5] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#E3E3DF] bg-white hover:border-[#111214] whitespace-nowrap transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              {t('Refresh', 'بروزرسانی')}
+              <span className="hidden md:inline">{t('Refresh', 'بروزرسانی')}</span>
             </button>
             <button
               type="button"
               onClick={() => setLocale(locale === 'en' ? 'fa' : 'en')}
-              className="px-3 py-1.5 border border-[#E2E3E0] hover:bg-[#F7F7F5] whitespace-nowrap"
+              className="px-3 py-1.5 border border-[#E3E3DF] bg-white hover:border-[#111214] whitespace-nowrap transition-colors"
             >
               {locale === 'en' ? 'فارسی' : 'EN'}
             </button>
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="hidden sm:inline-flex px-3 py-1.5 bg-[#111214] text-white hover:bg-[#C8102E] whitespace-nowrap"
+              className="hidden sm:inline-flex px-3 py-1.5 bg-[#0A0B0D] text-white hover:bg-[#C8102E] whitespace-nowrap transition-colors"
             >
               {t('Storefront', 'فروشگاه')}
             </button>
           </div>
         </header>
 
-        <div className="flex-1 p-4 md:p-8 max-w-[1400px] w-full mx-auto">
+        <div className="flex-1 p-4 md:p-8 max-w-[1440px] w-full mx-auto">
           {/* OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[#E3E3DF]">
                 <div>
-                  <h1 className="text-xl font-medium">{t('Executive Overview', 'نمای اجرایی و تحلیل‌ها')}</h1>
-                  <p className="text-xs text-[#585B60] mt-1">
+                  <h1 className="font-display text-3xl md:text-4xl font-bold uppercase text-[#111214] leading-none">
+                    {t('Executive Overview', 'نمای اجرایی و تحلیل‌ها')}
+                  </h1>
+                  <p className="text-xs text-[#55585E] mt-2">
                     {t(
                       'All figures below are computed strictly from live Firestore records. Conversion rate & storefront traffic are unmeasured without an analytics tracker.',
                       'تمامی ارقام زیر مستقیماً از رکوردهای واقعی پایگاه داده محاسبه می‌شوند. نرخ تبدیل و ترافیک بدون ابزار تحلیل مجزا اندازه‌گیری نمی‌شوند.',
                     )}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs">
-                  <select
-                    value={rangeDays}
-                    onChange={(e) => setRangeDays(Number(e.target.value) as 7 | 30 | 90 | 365)}
-                    className="px-3 py-2 border border-[#E2E3E0] bg-white"
-                  >
-                    <option value={7}>{t('Last 7 days', '۷ روز گذشته')}</option>
-                    <option value={30}>{t('Last 30 days', '۳۰ روز گذشته')}</option>
-                    <option value={90}>{t('Last 90 days', '۹۰ روز گذشته')}</option>
-                    <option value={365}>{t('Last 12 months', '۱۲ ماه گذشته')}</option>
-                  </select>
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  <div className="inline-flex border border-[#E3E3DF] bg-white p-0.5">
+                    {(
+                      [
+                        [7, t('7D', '۷ روز')],
+                        [30, t('30D', '۳۰ روز')],
+                        [90, t('90D', '۹۰ روز')],
+                        [365, t('12M', '۱۲ ماه')],
+                      ] as const
+                    ).map(([days, label]) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setRangeDays(days)}
+                        className={`relative px-3 py-1.5 font-mono-num transition-colors ${
+                          rangeDays === days ? 'text-white font-medium' : 'text-[#55585E] hover:text-[#111214]'
+                        }`}
+                      >
+                        {rangeDays === days && (
+                          <motion.span
+                            layoutId="admin-range-tab"
+                            transition={SPRING_SNAPPY}
+                            className="absolute inset-0 bg-[#0A0B0D]"
+                          />
+                        )}
+                        <span className="relative z-10">{label}</span>
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      downloadCsv('arsenal-orders.csv', [
-                        ['OrderNumber', 'Email', 'Status', 'PaymentStatus', 'TestMode', 'TotalUSD', 'Currency'],
-                        ...orders.map((o) => [
-                          o.orderNumber,
-                          o.customerEmail,
-                          o.status,
-                          o.paymentStatus,
-                          String(o.isTestMode),
-                          (o.totalCents / 100).toFixed(2),
-                          o.currency,
-                        ]),
-                      ])
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#141517] hover:bg-white whitespace-nowrap"
+                    onClick={exportOrdersCsv}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#111214] bg-white hover:bg-[#0A0B0D] hover:text-white whitespace-nowrap transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t('Export CSV', 'خروجی CSV')}
@@ -731,60 +954,150 @@ export function AdminConsolePage() {
                   <button
                     type="button"
                     onClick={() => setTab('system')}
-                    className="px-3 py-1.5 bg-[#C8102E] text-white hover:bg-[#A20C24] whitespace-nowrap"
+                    className="px-3.5 py-2 bg-[#C8102E] text-white hover:bg-[#A20C24] whitespace-nowrap transition-colors"
                   >
                     {t('Open System Setup', 'رفتن به راه‌اندازی')}
                   </button>
                 </div>
               )}
 
+              {/* Architectural KPI Row */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <SpotlightBox
+                  tone="dark"
+                  className="corner-tick bg-[#0A0B0D] text-white border border-white/15 p-5 space-y-2.5"
+                >
+                  <p className="text-[11px] uppercase tracking-[0.08em] text-[#A9ADB6]">
+                    {t('Measured Gross Orders', 'مجموع سفارش‌های ثبت‌شده')}
+                  </p>
+                  <p className="text-3xl font-semibold font-mono-num text-white">
+                    {money(analytics.grossCents)}
+                  </p>
+                  <p className="text-[11px] text-[#A9ADB6]">
+                    {num(analytics.nonCancelledCount)} {t('active orders', 'سفارش فعال')} · {num(analytics.testOrderCount)}{' '}
+                    {t('test mode', 'آزمایشی')}
+                  </p>
+                </SpotlightBox>
+
                 {[
-                  {
-                    label: t('Measured Gross Orders', 'مجموع سفارش‌های ثبت‌شده'),
-                    value: money(analytics.grossCents),
-                    sub: `${num(analytics.nonCancelledCount)} ${t('active orders', 'سفارش فعال')} · ${num(analytics.testOrderCount)} ${t('test mode', 'آزمایشی')}`,
-                  },
                   {
                     label: t('Average Order Value', 'میانگین ارزش سفارش'),
                     value: money(analytics.aovCents),
                     sub: `${num(analytics.orderCount)} ${t('total in window', 'کل در بازه')}`,
+                    accent: 'border-t-[#111214]',
                   },
                   {
                     label: t('Registered Customers', 'مشتریان ثبت‌نام‌شده'),
                     value: num(customers.length),
                     sub: `${num(newsletter.length)} ${t('newsletter subscribers', 'عضو خبرنامه')}`,
+                    accent: 'border-t-[#8C723C]',
                   },
                   {
                     label: t('Operational Attention', 'موارد نیازمند بررسی'),
                     value: num(analytics.openTickets + analytics.lowStock + analytics.pendingApps),
                     sub: `${num(analytics.openTickets)} ${t('tickets', 'تیکت')} · ${num(analytics.lowStock)} ${t('low stock', 'کمبود')} · ${num(analytics.pendingApps)} ${t('apps', 'درخواست')}`,
+                    accent: 'border-t-[#C8102E]',
                   },
                 ].map((kpi) => (
-                  <div key={kpi.label} className="bg-white border border-[#E2E3E0] p-5 space-y-2">
-                    <p className="text-xs text-[#585B60]">{kpi.label}</p>
-                    <p className="text-2xl font-medium font-mono-num text-[#141517]">{kpi.value}</p>
+                  <SpotlightBox
+                    key={kpi.label}
+                    tone="light"
+                    className={`bg-white border border-[#E3E3DF] border-t-2 ${kpi.accent} p-5 space-y-2.5`}
+                  >
+                    <p className="text-[11px] uppercase tracking-[0.06em] text-[#55585E]">{kpi.label}</p>
+                    <p className="text-3xl font-semibold font-mono-num text-[#111214]">{kpi.value}</p>
                     <p className="text-[11px] text-[#787C82]">{kpi.sub}</p>
-                  </div>
+                  </SpotlightBox>
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white border border-[#E2E3E0] p-5 space-y-4">
+              {/* Action Queue Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  {
+                    label: t('Awaiting Verification', 'در انتظار تأیید پرداخت'),
+                    count: analytics.awaitingPayment,
+                    icon: Clock,
+                    onClick: () => {
+                      setOrderStatusFilter('all');
+                      setTab('orders');
+                    },
+                  },
+                  {
+                    label: t('Low Stock SKUs', 'کدهای رو به اتمام'),
+                    count: analytics.lowStock,
+                    icon: AlertTriangle,
+                    onClick: () => setTab('inventory'),
+                  },
+                  {
+                    label: t('Open Support Tickets', 'تیکت‌های باز پشتیبانی'),
+                    count: analytics.openTickets,
+                    icon: LifeBuoy,
+                    onClick: () => setTab('support'),
+                  },
+                  {
+                    label: t('Pending Vendor Apps', 'درخواست‌های فروشندگی'),
+                    count: analytics.pendingApps,
+                    icon: Store,
+                    onClick: () => setTab('vendors'),
+                  },
+                ].map((q) => {
+                  const Icon = q.icon;
+                  return (
+                    <button
+                      key={q.label}
+                      type="button"
+                      onClick={q.onClick}
+                      className="bg-white border border-[#E3E3DF] hover:border-[#111214] px-4 py-3 flex items-center justify-between gap-3 text-start transition-colors group"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <Icon className={`w-3.5 h-3.5 shrink-0 ${q.count > 0 ? 'text-[#C8102E]' : 'text-[#787C82]'}`} />
+                        <span className="text-xs text-[#55585E] group-hover:text-[#111214] truncate">{q.label}</span>
+                      </span>
+                      <span
+                        className={`font-mono-num text-sm font-semibold shrink-0 ${
+                          q.count > 0 ? 'text-[#C8102E]' : 'text-[#787C82]'
+                        }`}
+                      >
+                        {num(q.count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Analytics Charts */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 bg-white border border-[#E3E3DF] p-5 space-y-4">
                   <div className="flex items-center justify-between text-xs">
-                    <h2 className="font-medium text-sm">{t('Order Volume by Day (USD)', 'حجم سفارش روزانه (دلار)')}</h2>
-                    <span className="text-[#787C82]">{t('Measured', 'اندازه‌گیری‌شده')}</span>
+                    <h2 className="font-medium text-sm text-[#111214]">
+                      {t('Order Volume by Day (USD)', 'حجم سفارش روزانه (دلار)')}
+                    </h2>
+                    <span className="text-[#787C82]">{t('Measured · last 14 active days', 'اندازه‌گیری‌شده')}</span>
                   </div>
                   <div className="h-64">
                     {analytics.revenueByDay.length > 0 ? (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={analytics.revenueByDay}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#E2E3E0" vertical={false} />
-                          <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#585B60' }} />
-                          <YAxis tick={{ fontSize: 11, fill: '#585B60' }} />
-                          <Tooltip />
-                          <Bar dataKey="usd" fill="#C8102E" />
-                        </BarChart>
+                      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                        <AreaChart data={analytics.revenueByDay}>
+                          <defs>
+                            <linearGradient id="arsenalRevGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#C8102E" stopOpacity={0.32} />
+                              <stop offset="95%" stopColor="#C8102E" stopOpacity={0} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E8E8E4" vertical={false} />
+                          <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#55585E' }} axisLine={false} tickLine={false} />
+                          <YAxis tick={{ fontSize: 11, fill: '#55585E' }} axisLine={false} tickLine={false} />
+                          <Tooltip {...tooltipStyle} />
+                          <Area
+                            type="monotone"
+                            dataKey="usd"
+                            stroke="#C8102E"
+                            strokeWidth={2}
+                            fillOpacity={1}
+                            fill="url(#arsenalRevGrad)"
+                          />
+                        </AreaChart>
                       </ResponsiveContainer>
                     ) : (
                       <div className="h-full flex items-center justify-center text-xs text-[#787C82]">
@@ -794,28 +1107,93 @@ export function AdminConsolePage() {
                   </div>
                 </div>
 
-                <div className="bg-white border border-[#E2E3E0] p-5 space-y-4">
+                <div className="lg:col-span-5 bg-white border border-[#E3E3DF] p-5 space-y-4">
                   <div className="flex items-center justify-between text-xs">
-                    <h2 className="font-medium text-sm">{t('Sales by Category (USD)', 'فروش بر اساس دسته‌بندی (دلار)')}</h2>
-                    <span className="text-[#787C82]">{t('Measured', 'اندازه‌گیری‌شده')}</span>
+                    <h2 className="font-medium text-sm text-[#111214]">
+                      {t('Order Status Distribution', 'توزیع وضعیت سفارش‌ها')}
+                    </h2>
+                    <span className="text-[#787C82] font-mono-num">
+                      {num(analytics.orderCount)} {t('orders', 'سفارش')}
+                    </span>
                   </div>
-                  <div className="h-64">
-                    {analytics.revenueByCategory.length > 0 ? (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={analytics.revenueByCategory}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#E2E3E0" vertical={false} />
-                          <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#585B60' }} />
-                          <YAxis tick={{ fontSize: 11, fill: '#585B60' }} />
-                          <Tooltip />
-                          <Bar dataKey="usd" fill="#141517" />
-                        </BarChart>
-                      </ResponsiveContainer>
+                  <div className="h-64 flex flex-col sm:flex-row items-center gap-4">
+                    {analytics.statusBreakdown.length > 0 ? (
+                      <>
+                        <div className="w-full sm:w-1/2 h-44 sm:h-full">
+                          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                            <PieChart>
+                              <Pie
+                                data={analytics.statusBreakdown}
+                                dataKey="count"
+                                nameKey="status"
+                                innerRadius={48}
+                                outerRadius={76}
+                                paddingAngle={2}
+                                stroke="none"
+                              >
+                                {analytics.statusBreakdown.map((entry) => (
+                                  <Cell key={entry.status} fill={entry.color} />
+                                ))}
+                              </Pie>
+                              <Tooltip {...tooltipStyle} />
+                            </PieChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <div className="w-full sm:w-1/2 space-y-1.5 text-xs overflow-y-auto max-h-48">
+                          {analytics.statusBreakdown.map((entry) => (
+                            <div key={entry.status} className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 shrink-0"
+                                  style={{ backgroundColor: entry.color }}
+                                />
+                                <span className="truncate text-[#55585E]">
+                                  {entry.status.replace(/_/g, ' ')}
+                                </span>
+                              </span>
+                              <span className="font-mono-num font-medium text-[#111214]">
+                                {num(entry.count)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
                     ) : (
-                      <div className="h-full flex items-center justify-center text-xs text-[#787C82]">
-                        {t('Category revenue will appear once orders exist.', 'با ثبت سفارش، سهم هر دسته‌بندی نمایش داده می‌شود.')}
+                      <div className="w-full h-full flex items-center justify-center text-xs text-[#787C82]">
+                        {t('Status mix will appear once orders exist.', 'با ثبت سفارش، نمودار وضعیت نمایش داده می‌شود.')}
                       </div>
                     )}
                   </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#E3E3DF] p-5 space-y-4">
+                <div className="flex items-center justify-between text-xs">
+                  <h2 className="font-medium text-sm text-[#111214]">
+                    {t('Sales by Category (USD)', 'فروش بر اساس دسته‌بندی (دلار)')}
+                  </h2>
+                  <span className="text-[#787C82]">{t('Measured', 'اندازه‌گیری‌شده')}</span>
+                </div>
+                <div className="h-60">
+                  {analytics.revenueByCategory.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                      <BarChart data={analytics.revenueByCategory}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E8E8E4" vertical={false} />
+                        <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#55585E' }} axisLine={false} tickLine={false} />
+                        <YAxis tick={{ fontSize: 11, fill: '#55585E' }} axisLine={false} tickLine={false} />
+                        <Tooltip {...tooltipStyle} />
+                        <Bar dataKey="usd" radius={[2, 2, 0, 0]} maxBarSize={64}>
+                          {analytics.revenueByCategory.map((entry, idx) => (
+                            <Cell key={entry.category} fill={idx === 0 ? '#C8102E' : '#111214'} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-xs text-[#787C82]">
+                      {t('Category revenue will appear once orders exist.', 'با ثبت سفارش، سهم هر دسته‌بندی نمایش داده می‌شود.')}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1223,6 +1601,185 @@ export function AdminConsolePage() {
           )}
         </div>
       </div>
+
+      {/* Admin Command Palette (Cmd+K / Ctrl+K) */}
+      <AnimatePresence>
+        {cmdOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('Quick command palette', 'جستجوی سریع پنل')}
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 bg-[#0A0B0D]/65 backdrop-blur-[2px]"
+              onClick={() => setCmdOpen(false)}
+            />
+            <motion.div
+              initial={{ opacity: 0, y: -10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+              className="relative z-10 w-full max-w-xl bg-white border border-[#111214]/25 shadow-2xl overflow-hidden"
+            >
+              <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#E3E3DF]">
+                <Search className="w-4 h-4 text-[#787C82] shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={cmdQuery}
+                  onChange={(e) => setCmdQuery(e.target.value)}
+                  placeholder={t(
+                    'Jump to tab, search order #, email, product, or SKU...',
+                    'رفتن به بخش، جستجوی شماره سفارش، ایمیل، محصول یا SKU...',
+                  )}
+                  className="flex-1 text-sm bg-transparent focus:outline-none text-[#111214]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCmdOpen(false)}
+                  className="text-[11px] font-mono-num text-[#787C82] hover:text-[#111214] border border-[#E3E3DF] px-1.5 py-0.5"
+                >
+                  ESC
+                </button>
+              </div>
+              <div className="max-h-[60vh] overflow-y-auto divide-y divide-[#EFEFED] text-xs">
+                {cmdOrders.length > 0 && (
+                  <div className="p-2">
+                    <p className="px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] text-[#787C82]">
+                      {t('Orders', 'سفارش‌ها')}
+                    </p>
+                    {cmdOrders.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => {
+                          setTab('orders');
+                          setSelectedOrderId(o.id);
+                          setTrackingDraft(o.trackingCode ?? '');
+                          setCmdOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-2 hover:bg-[#F5F5F2] text-start"
+                      >
+                        <span className="truncate">
+                          <span className="font-mono-num font-medium text-[#111214]">{o.orderNumber}</span>
+                          <span className="text-[#787C82] ms-2">{o.customerEmail}</span>
+                        </span>
+                        <span className="font-mono-num text-[#111214] shrink-0">{money(o.totalCents)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {cmdProducts.length > 0 && (
+                  <div className="p-2">
+                    <p className="px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] text-[#787C82]">
+                      {t('Products', 'محصولات')}
+                    </p>
+                    {cmdProducts.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setTab('products');
+                          setCmdOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-2 hover:bg-[#F5F5F2] text-start"
+                      >
+                        <span className="truncate text-[#111214]">
+                          {locale === 'fa' ? p.titleFa : p.titleEn}
+                        </span>
+                        <span className="font-mono-num text-[#787C82] shrink-0">
+                          {money(p.basePriceCents)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="p-2">
+                  <p className="px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] text-[#787C82]">
+                    {t('Sections', 'بخش‌های پنل')}
+                  </p>
+                  {cmdTabs.length === 0 ? (
+                    <p className="px-2.5 py-3 text-[#787C82]">{t('No matching sections.', 'بخشی یافت نشد.')}</p>
+                  ) : (
+                    cmdTabs.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setTab(item.id);
+                            setCmdOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 hover:bg-[#F5F5F2] text-start"
+                        >
+                          <span className="inline-flex items-center gap-2.5 text-[#111214]">
+                            <Icon className="w-3.5 h-3.5 text-[#55585E]" />
+                            {item.label}
+                          </span>
+                          {tab === item.id && (
+                            <span className="text-[10px] uppercase tracking-wider text-[#C8102E]">
+                              {t('Active', 'فعال')}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {!normalizedCmd && (
+                  <div className="p-2">
+                    <p className="px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] text-[#787C82]">
+                      {t('Quick Actions', 'عملیات سریع')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCmdOpen(false);
+                        void refreshAll();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-[#F5F5F2] text-start text-[#111214]"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-[#55585E]" />
+                      {t('Refresh live Firestore data', 'بروزرسانی داده‌های زنده')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCmdOpen(false);
+                        exportOrdersCsv();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-[#F5F5F2] text-start text-[#111214]"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#55585E]" />
+                      {t('Export orders to CSV', 'خروجی اکسل (CSV) سفارش‌ها')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCmdOpen(false);
+                        setLocale(locale === 'en' ? 'fa' : 'en');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-[#F5F5F2] text-start text-[#111214]"
+                    >
+                      <Command className="w-3.5 h-3.5 text-[#55585E]" />
+                      {locale === 'en' ? 'تغییر زبان به فارسی' : 'Switch interface to English'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

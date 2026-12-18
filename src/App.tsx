@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { Suspense, lazy } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
@@ -10,16 +11,39 @@ import { EASE_OUT_EXPO } from './components/MotionPrimitives';
 import { AuthProvider } from './firebase/auth';
 import { I18nProvider, useI18n } from './i18n';
 import { StoreProvider, useStore } from './store/useStore';
-import { AccountPage } from './pages/AccountPage';
-import { AdminConsolePage } from './pages/AdminConsolePage';
-import { CartPage } from './pages/CartPage';
-import { CatalogPage } from './pages/CatalogPage';
-import { CheckoutPage } from './pages/CheckoutPage';
-import { ComparePage } from './pages/ComparePage';
 import { HomePage } from './pages/HomePage';
-import { ProductDetailPage } from './pages/ProductDetailPage';
-import { SupportPage } from './pages/SupportPage';
-import { VendorPortalPage } from './pages/VendorPortalPage';
+
+const AccountPage = lazy(() => import('./pages/AccountPage').then((m) => ({ default: m.AccountPage })));
+const AdminConsolePage = lazy(() =>
+  import('./pages/AdminConsolePage').then((m) => ({ default: m.AdminConsolePage })),
+);
+const CartPage = lazy(() => import('./pages/CartPage').then((m) => ({ default: m.CartPage })));
+const CatalogPage = lazy(() => import('./pages/CatalogPage').then((m) => ({ default: m.CatalogPage })));
+const CheckoutPage = lazy(() => import('./pages/CheckoutPage').then((m) => ({ default: m.CheckoutPage })));
+const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
+const ProductDetailPage = lazy(() =>
+  import('./pages/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage })),
+);
+const SupportPage = lazy(() => import('./pages/SupportPage').then((m) => ({ default: m.SupportPage })));
+const VendorPortalPage = lazy(() =>
+  import('./pages/VendorPortalPage').then((m) => ({ default: m.VendorPortalPage })),
+);
+
+function RouteFallback() {
+  return (
+    <div className="min-h-[65vh] max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-10 py-16 space-y-6" aria-busy="true">
+      <div className="h-8 w-56 bg-[#EFEFEE] animate-pulse" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        {[1, 2, 3].map((i) => (
+          <div key={i} className="space-y-3">
+            <div className="aspect-[4/3] bg-[#EFEFEE] animate-pulse" />
+            <div className="h-4 w-2/3 bg-[#EFEFEE] animate-pulse" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function NotFoundView() {
   const { t } = useI18n();
@@ -100,7 +124,7 @@ function AppRoutes() {
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
       >
-        {view}
+        <Suspense fallback={<RouteFallback />}>{view}</Suspense>
       </motion.div>
     </AnimatePresence>
   );

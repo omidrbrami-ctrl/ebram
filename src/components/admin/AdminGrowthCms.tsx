@@ -19,6 +19,8 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -26,7 +28,7 @@ import {
 import { BOOTSTRAP_ADMIN_EMAIL, db, formatFriendlyFirestoreError } from '../../firebase/config';
 import { useI18n } from '../../i18n';
 import { STAFF_ROLE_LABELS } from '../../shared/catalog';
-import { sanitizeId } from '../../shared/commerce';
+import { formatStatusLabel, sanitizeId } from '../../shared/commerce';
 import type {
   AdminMember,
   AuditLog,
@@ -219,7 +221,7 @@ export function AdminGrowthCms({
     void (async () => {
       setLoadingMsgs(true);
       try {
-        const snap = await getDocs(collection(db, 'supportTickets', selectedTicketId, 'messages'));
+        const snap = await getDocs(query(collection(db, 'supportTickets', selectedTicketId, 'messages'), limit(100)));
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<TicketMessage, 'id'>) }))
           .sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt));
@@ -444,7 +446,7 @@ export function AdminGrowthCms({
       );
       setReplyBody('');
       setReplyInternal(false);
-      const snap = await getDocs(collection(db, 'supportTickets', selectedTicket.id, 'messages'));
+      const snap = await getDocs(query(collection(db, 'supportTickets', selectedTicket.id, 'messages'), limit(100)));
       setTicketMessages(
         snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<TicketMessage, 'id'>) }))
@@ -825,8 +827,8 @@ export function AdminGrowthCms({
               >
                 <p className="font-medium text-[#141517] truncate">{tk.subject}</p>
                 <p className="text-[#585B60] truncate">{tk.customerEmail}</p>
-                <p className="text-[11px] text-[#787C82] capitalize">
-                  {tk.status.replace('_', ' ')} · {tk.priority} · {tk.category}
+                <p className="text-[11px] text-[#787C82]">
+                  {formatStatusLabel(tk.status, locale)} · {tk.priority} · {tk.category}
                 </p>
               </button>
             ))}

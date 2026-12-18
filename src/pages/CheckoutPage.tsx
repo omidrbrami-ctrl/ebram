@@ -5,6 +5,7 @@ import {
   doc,
   getDocs,
   limit,
+  query,
   runTransaction,
   serverTimestamp,
   writeBatch,
@@ -14,7 +15,7 @@ import { db, formatFriendlyFirestoreError } from '../firebase/config';
 import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { SHIPPING_METHODS } from '../shared/catalog';
-import { generateOrderNumber } from '../shared/commerce';
+import { formatStatusLabel, generateOrderNumber } from '../shared/commerce';
 import type {
   CartQuote,
   OrderStatus,
@@ -67,7 +68,7 @@ export function CheckoutPage() {
     city: '',
     region: '',
     postalCode: '',
-    country: shippingCountry || 'US',
+    country: shippingCountry || 'IR',
   });
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('card_test');
   const [simulateFailure, setSimulateFailure] = useState(false);
@@ -86,6 +87,15 @@ export function CheckoutPage() {
 
   const idempotencyKeyRef = useRef(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
 
+  // Rotate idempotency key whenever the cart or checkout parameters change so retries never replay stale intents
+  const cartFingerprint = useMemo(
+    () => cart.map((i) => `${i.sku}:${i.quantity}:${i.isSubscription ? 1 : 0}`).join('|'),
+    [cart],
+  );
+  useEffect(() => {
+    idempotencyKeyRef.current = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  }, [cartFingerprint, paymentMethod, couponCode, shippingMethod, giftWrap, address.country]);
+
   useEffect(() => {
     if (user) {
       setCustomerEmail(user.email || '');
@@ -98,8 +108,8 @@ export function CheckoutPage() {
       }));
       void (async () => {
         try {
-          const snap = await getDocs(collection(db, 'users', user.uid, 'addresses'));
-          const list = snap.docs.slice(0, 10).map((d) => ({ id: d.id, ...(d.data() as ShippingAddress) }));
+          const snap = await getDocs(query(collection(db, 'users', user.uid, 'addresses'), limit(15)));
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as ShippingAddress) }));
           setSavedAddresses(list);
           const def = list.find((a) => a.isDefault) ?? list[0];
           if (def) {
@@ -111,7 +121,6 @@ export function CheckoutPage() {
         }
       })();
     }
-    void limit;
   }, [user, profile, setShippingCountry]);
 
   // Fetch authoritative server quote whenever entering Review step
@@ -168,6 +177,15 @@ export function CheckoutPage() {
       const token = await getIdToken();
       if (!token) throw new Error('Unable to acquire auth token.');
 
+      const safeReadJson = async <T,>(resp: Response): Promise<T | null> => {
+        try {
+          const text = await resp.text();
+          return text ? (JSON.parse(text) as T) : null;
+        } catch {
+          return null;
+        }
+      };
+
       // 1. Server-side payment intent with authoritative recalculation + idempotency
       const intentResp = await fetch('/api/v1/payments/intents', {
         method: 'POST',
@@ -186,7 +204,7 @@ export function CheckoutPage() {
           paymentMethod,
         }),
       });
-      const intentData = (await intentResp.json()) as {
+      const intentData = await safeReadJson<{
         intent?: {
           id: string;
           status: PaymentStatus | 'requires_confirmation';
@@ -195,9 +213,9 @@ export function CheckoutPage() {
         };
         quote?: CartQuote;
         error?: string;
-      };
-      if (!intentResp.ok || !intentData.intent) {
-        setError(intentData.error || t('Could not initialize payment intent.', 'ایجاد درخواست پرداخت ناموفق بود.'));
+      }>(intentResp);
+      if (!intentResp.ok || !intentData?.intent) {
+        setError(intentData?.error || t('Could not initialize payment intent.', 'ایجاد درخواست پرداخت ناموفق بود.'));
         return;
       }
 
@@ -214,16 +232,15 @@ export function CheckoutPage() {
           },
           body: JSON.stringify({ outcome: simulateFailure ? 'fail' : 'succeed' }),
         });
-        const confirmData = (await confirmResp.json()) as { intent?: typeof intent; error?: string };
-        if (!confirmResp.ok || !confirmData.intent) {
-          setError(confirmData.error || t('Payment confirmation failed.', 'تأیید پرداخت انجام نشد.'));
+        const confirmData = await safeReadJson<{ intent?: typeof intent; error?: string }>(confirmResp);
+        if (!confirmResp.ok || !confirmData?.intent) {
+          setError(confirmData?.error || t('Payment confirmation failed.', 'تأیید پرداخت انجام نشد.'));
           return;
         }
         intent = confirmData.intent;
       }
 
       if (intent.status === 'failed') {
-        // Generate a fresh idempotency key for clean retry recovery
         idempotencyKeyRef.current = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
         setError(
           t(
@@ -235,27 +252,44 @@ export function CheckoutPage() {
       }
 
       if (intent.status === 'integration_pending') {
+        idempotencyKeyRef.current = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
         setError(intent.providerMessage);
         return;
       }
 
-      // 3. Atomic transactional inventory reservation for any SKUs materialized in Firestore
+      // 3. Atomic transactional inventory reservation (all reads strictly before all writes)
       await runTransaction(db, async (tx) => {
+        const qtyBySku = new Map<string, number>();
         for (const line of finalQuote.lines) {
-          const invRef = doc(db, 'inventory', line.sku);
-          const snap = await tx.get(invRef);
+          qtyBySku.set(line.sku, (qtyBySku.get(line.sku) ?? 0) + line.quantity);
+        }
+        const entries = Array.from(qtyBySku.entries());
+        const snapshots = await Promise.all(entries.map(([sku]) => tx.get(doc(db, 'inventory', sku))));
+
+        const pendingUpdates: Array<{ sku: string; availableStock: number; reservedStock: number }> = [];
+        for (let i = 0; i < entries.length; i++) {
+          const [sku, needed] = entries[i];
+          const snap = snapshots[i];
           if (snap.exists()) {
             const avail = Number(snap.data().availableStock ?? 0);
             const reserved = Number(snap.data().reservedStock ?? 0);
-            if (avail < line.quantity) {
-              throw new Error(`Insufficient live stock for ${line.sku}.`);
+            if (avail < needed) {
+              throw new Error(`Insufficient live stock for ${sku}.`);
             }
-            tx.update(invRef, {
-              availableStock: avail - line.quantity,
-              reservedStock: reserved + line.quantity,
-              updatedAt: serverTimestamp(),
+            pendingUpdates.push({
+              sku,
+              availableStock: avail - needed,
+              reservedStock: reserved + needed,
             });
           }
+        }
+
+        for (const u of pendingUpdates) {
+          tx.update(doc(db, 'inventory', u.sku), {
+            availableStock: u.availableStock,
+            reservedStock: u.reservedStock,
+            updatedAt: serverTimestamp(),
+          });
         }
       });
 
@@ -362,7 +396,18 @@ export function CheckoutPage() {
       void refreshCatalog();
       setStep(6);
     } catch (err) {
-      setError(formatFriendlyFirestoreError(err));
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (rawMsg.startsWith('Insufficient live stock for ')) {
+        const sku = rawMsg.replace('Insufficient live stock for ', '').replace(/\.$/, '');
+        setError(
+          t(
+            `Insufficient live stock for ${sku}. Please adjust your bag quantity.`,
+            `موجودی لحظه‌ای برای کد کالا ${sku} کافی نیست. لطفاً تعداد آن را در سبد خرید کاهش دهید.`,
+          ),
+        );
+      } else {
+        setError(formatFriendlyFirestoreError(err, locale));
+      }
     } finally {
       setPlacing(false);
     }
@@ -430,11 +475,11 @@ export function CheckoutPage() {
           <dl className="divide-y divide-[#E2E3E0] border-y border-[#E2E3E0] text-sm">
             <div className="py-3 flex justify-between">
               <dt className="text-[#585B60]">{t('Order status', 'وضعیت سفارش')}</dt>
-              <dd className="font-medium capitalize">{confirmedOrder.status.replace('_', ' ')}</dd>
+              <dd className="font-medium">{formatStatusLabel(confirmedOrder.status, locale)}</dd>
             </div>
             <div className="py-3 flex justify-between">
               <dt className="text-[#585B60]">{t('Payment status', 'وضعیت پرداخت')}</dt>
-              <dd className="font-mono-num text-xs">{confirmedOrder.paymentStatus}</dd>
+              <dd className="text-xs font-medium">{formatStatusLabel(confirmedOrder.paymentStatus, locale)}</dd>
             </div>
             {confirmedOrder.intentId && (
               <div className="py-3 flex justify-between">

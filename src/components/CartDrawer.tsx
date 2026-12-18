@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '../i18n';
 import { GIFT_WRAP_CENTS } from '../shared/catalog';
 import { useStore } from '../store/useStore';
-import { EASE_OUT_EXPO, useEscapeKey } from './MotionPrimitives';
+import { EASE_OUT_EXPO, useBodyScrollLock, useEscapeKey } from './MotionPrimitives';
 import { ProductVisual } from './ProductVisual';
 
 export function CartDrawer() {
@@ -34,6 +34,7 @@ export function CartDrawer() {
   }, [couponCode]);
 
   useEscapeKey(cartOpen, () => setCartOpen(false));
+  useBodyScrollLock(cartOpen);
 
   const progressRatio =
     quote.freeShippingThresholdCents > 0
@@ -48,9 +49,11 @@ export function CartDrawer() {
       : 1;
 
   const inCartIds = new Set(quote.lines.map((l) => l.productId));
-  const crossSell = products.find(
-    (p) => !inCartIds.has(p.id) && p.basePriceCents <= 25000 && p.variants.length > 0,
-  );
+  const crossSell =
+    products.find((p) => p.id === 'ars-a01-sneaker-care-kit' && !inCartIds.has(p.id) && p.variants.length > 0) ??
+    products.find((p) => p.category === 'accessories' && !inCartIds.has(p.id) && p.variants.length > 0) ??
+    products.find((p) => p.id === 'ars-s02-tapered-trouser' && !inCartIds.has(p.id) && p.variants.length > 0) ??
+    products.find((p) => !inCartIds.has(p.id) && p.basePriceCents <= 25000 && p.variants.length > 0);
   const totalCount = quote.lines.reduce((s, l) => s + l.quantity, 0);
 
   return (
@@ -97,7 +100,7 @@ export function CartDrawer() {
             {/* Free shipping progress (compositor-only scaleX) */}
             {quote.lines.length > 0 && (
               <div className="px-6 py-3 bg-[#F8F8F6] border-b border-[#E3E3DF] space-y-1.5">
-                <p className="text-xs text-[#55585E]">
+                <p className={`text-xs ${quote.freeShippingRemainingCents === 0 ? 'text-[#135D3B] font-medium' : 'text-[#55585E]'}`}>
                   {quote.freeShippingRemainingCents === 0
                     ? t('Complimentary insured standard shipping unlocked.', 'ارسال استاندارد بیمه‌شده رایگان فعال شد.')
                     : t(
@@ -110,7 +113,9 @@ export function CartDrawer() {
                     initial={false}
                     animate={{ scaleX: progressRatio }}
                     transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-                    className="h-full w-full bg-[#C8102E] origin-left rtl:origin-right"
+                    className={`h-full w-full origin-left rtl:origin-right transition-colors ${
+                      quote.freeShippingRemainingCents === 0 ? 'bg-[#135D3B]' : 'bg-[#C8102E]'
+                    }`}
                   />
                 </div>
               </div>
@@ -136,7 +141,14 @@ export function CartDrawer() {
                 </div>
               ) : (
                 <AnimatePresence initial={false}>
-                  {quote.lines.map((line) => (
+                  {quote.lines.map((line) => {
+                    const matched = products.find((p) => p.id === line.productId);
+                    const targetSlug = matched?.slug ?? line.productId;
+                    const openProduct = () => {
+                      setCartOpen(false);
+                      navigate(`/product/${targetSlug}`);
+                    };
+                    return (
                     <motion.div
                       key={line.sku}
                       layout
@@ -146,19 +158,28 @@ export function CartDrawer() {
                       transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                       className="py-4 flex gap-4"
                     >
-                      <div className="w-20 shrink-0 border border-[#E3E3DF]">
+                      <button
+                        type="button"
+                        onClick={openProduct}
+                        className="w-20 shrink-0 border border-[#E3E3DF] hover:border-[#111214] transition-colors overflow-hidden text-start"
+                        aria-label={locale === 'fa' ? line.titleFa : line.titleEn}
+                      >
                         <ProductVisual
                           imageUrl={line.imageUrl}
-                          plateKey={products.find((p) => p.id === line.productId)?.plateKey}
+                          plateKey={matched?.plateKey}
                           alt={locale === 'fa' ? line.titleFa : line.titleEn}
                           aspectClass="aspect-square"
                         />
-                      </div>
+                      </button>
                       <div className="flex-1 min-w-0 space-y-1">
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-medium text-[#111214] truncate">
+                          <button
+                            type="button"
+                            onClick={openProduct}
+                            className="text-sm font-medium text-[#111214] hover:text-[#C8102E] transition-colors truncate text-start"
+                          >
                             {locale === 'fa' ? line.titleFa : line.titleEn}
-                          </p>
+                          </button>
                           <button
                             type="button"
                             onClick={() => removeFromCart(line.sku)}
@@ -217,7 +238,8 @@ export function CartDrawer() {
                         </div>
                       </div>
                     </motion.div>
-                  ))}
+                    );
+                  })}
                 </AnimatePresence>
               )}
 
@@ -226,18 +248,33 @@ export function CartDrawer() {
                 <div className="pt-5 mt-2">
                   <p className="text-xs text-[#55585E] mb-3">{t('Frequently paired', 'پیشنهاد همراه')}</p>
                   <div className="flex items-center gap-3 p-3 bg-[#F8F8F6] border border-[#E3E3DF]">
-                    <div className="w-14 shrink-0 border border-[#E3E3DF]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCartOpen(false);
+                        navigate(`/product/${crossSell.slug}`);
+                      }}
+                      className="w-14 shrink-0 border border-[#E3E3DF] hover:border-[#111214] transition-colors overflow-hidden"
+                      aria-label={locale === 'fa' ? crossSell.titleFa : crossSell.titleEn}
+                    >
                       <ProductVisual
                         imageUrl={crossSell.imageUrl}
                         plateKey={crossSell.plateKey}
                         alt={locale === 'fa' ? crossSell.titleFa : crossSell.titleEn}
                         aspectClass="aspect-square"
                       />
-                    </div>
+                    </button>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-[#111214] truncate">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCartOpen(false);
+                          navigate(`/product/${crossSell.slug}`);
+                        }}
+                        className="text-xs font-medium text-[#111214] hover:text-[#C8102E] transition-colors truncate block max-w-full text-start"
+                      >
                         {locale === 'fa' ? crossSell.titleFa : crossSell.titleEn}
-                      </p>
+                      </button>
                       <p className="text-xs font-mono-num text-[#55585E]">{money(crossSell.basePriceCents)}</p>
                     </div>
                     <button
@@ -300,6 +337,14 @@ export function CartDrawer() {
                   )}
                 </form>
                 {quote.couponError && <p className="text-xs text-[#B42318]">{quote.couponError}</p>}
+                {!quote.couponError && quote.couponApplied && (
+                  <p className="text-xs text-[#135D3B]">
+                    {t(
+                      `Promo code ${quote.couponApplied} applied.`,
+                      `کد تخفیف ${quote.couponApplied} با موفقیت اعمال شد.`,
+                    )}
+                  </p>
+                )}
 
                 <label className="flex items-center gap-2 text-xs text-[#55585E] cursor-pointer">
                   <input
@@ -371,7 +416,7 @@ export function CartDrawer() {
                       setCartOpen(false);
                       navigate('/checkout');
                     }}
-                    className="py-3 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] disabled:bg-[#C9CBC6] transition-colors"
+                    className="btn-sheen py-3 text-xs font-medium bg-[#C8102E] text-white hover:bg-[#A20C24] disabled:bg-[#C9CBC6] transition-colors"
                   >
                     {t('Checkout', 'ادامه تسویه')}
                   </button>

@@ -155,7 +155,7 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
                 whileTap={{ scale: 0.97 }}
                 disabled={variantStock <= 0}
                 onClick={handleQuickAdd}
-                className="px-4 py-2 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6] transition-colors whitespace-nowrap"
+                className="btn-sheen px-4 py-2 text-xs font-medium bg-[#111214] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6] transition-colors whitespace-nowrap"
               >
                 {variantStock <= 0 ? t('Out of stock', 'ناموجود') : t('Add to bag', 'افزودن به سبد')}
               </motion.button>
@@ -168,11 +168,15 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
 
   return (
     <article className="group flex flex-col transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1">
-      <div className="relative overflow-hidden bg-[#EFEFEE] border border-[#E3E3DF] group-hover:border-[#111214]/35 transition-colors duration-300">
+      <div className="card-gallery-shadow relative overflow-hidden bg-[#ECECE8] border border-[#E0E0DB] group-hover:border-[#111214]/40">
         {/* Razor-thin crimson top reveal bar */}
         <span
           aria-hidden="true"
           className="absolute top-0 inset-x-0 h-[2px] bg-[#C8102E] origin-left rtl:origin-right scale-x-0 group-hover:scale-x-100 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] z-20 pointer-events-none"
+        />
+        <span
+          aria-hidden="true"
+          className="hidden md:block absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0A0B0D]/28 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-[5] pointer-events-none"
         />
 
         <button
@@ -186,7 +190,8 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
             plateKey={product.plateKey}
             alt={title}
             accentHex={variant.colorHex}
-            className="group-hover:[&_img]:scale-[1.045]"
+            aspectClass="aspect-[4/4] sm:aspect-[4/3]"
+            className="group-hover:[&_img]:scale-[1.06]"
           />
         </button>
 
@@ -234,7 +239,7 @@ export function ProductCard({ product, layout = 'grid' }: ProductCardProps) {
           whileTap={{ scale: 0.985 }}
           disabled={variantStock <= 0}
           onClick={handleQuickAdd}
-          className="absolute inset-x-2.5 bottom-2.5 py-2.5 px-4 bg-[#0A0B0D]/92 backdrop-blur-sm hover:bg-[#C8102E] text-white text-xs font-medium flex items-center justify-center gap-1.5 opacity-100 translate-y-0 md:opacity-0 md:translate-y-2 md:group-hover:opacity-100 md:group-hover:translate-y-0 focus-visible:opacity-100 focus-visible:translate-y-0 disabled:bg-[#787C82] transition-all duration-200 whitespace-nowrap z-10"
+          className="btn-sheen absolute inset-x-2.5 bottom-2.5 py-2.5 px-4 bg-[#0A0B0D]/92 backdrop-blur-sm hover:bg-[#C8102E] text-white text-xs font-medium flex items-center justify-center gap-1.5 opacity-100 translate-y-0 md:opacity-0 md:translate-y-2 md:group-hover:opacity-100 md:group-hover:translate-y-0 focus-visible:opacity-100 focus-visible:translate-y-0 disabled:bg-[#787C82] transition-all duration-200 whitespace-nowrap z-10"
         >
           <Plus className="w-3.5 h-3.5" />
           {variantStock <= 0

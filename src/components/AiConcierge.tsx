@@ -18,7 +18,7 @@ interface ChatMessage {
 export function AiConcierge() {
   const { getIdToken } = useAuth();
   const { locale, isRtl, money, t } = useI18n();
-  const { conciergeOpen, setConciergeOpen, products, addToCart, navigate } = useStore();
+  const { conciergeOpen, setConciergeOpen, products, inventoryBySku, addToCart, navigate } = useStore();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -38,14 +38,14 @@ export function AiConcierge() {
     locale === 'fa'
       ? [
           'یک ست پیراهن و کتانی زیر ۳۲۰ دلار پیشنهاد بده',
-          'تفاوت کتانی F-01 و استوک F-02 چیست؟',
-          'قواره هودی S-01 و راهنمای سایز چطور است؟',
+          'تفاوت کتانی جیر F-03 و استوک F-02 چیست؟',
+          'مشخصات کاپشن ضدآب O-02 و بافت S-03 چطور است؟',
           'شرایط ارسال و تعویض سایز چیست؟',
         ]
       : [
           'Build a jersey & sneaker outfit under $320',
-          'Compare the F-01 Highbury Runner and F-02 FG Boot',
-          'How do the H-01 jersey and S-01 hoodie fit?',
+          'Compare the F-03 Court Low and F-02 FG Boot',
+          'Tell me about the O-02 Storm Parka and S-03 Half-Zip',
           'What is your shipping and size exchange policy?',
         ];
 
@@ -73,14 +73,21 @@ export function AiConcierge() {
           history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
         }),
       });
-      const data = (await resp.json()) as {
+      type AssistantResponse = {
         reply?: string;
         recommendedProductIds?: string[];
         toolsUsed?: string[];
         error?: string;
       };
-      if (!resp.ok || !data.reply) {
-        setError(data.error || t('Assistant request failed.', 'خطا در ارتباط با دستیار خرید.'));
+      let data: AssistantResponse | null = null;
+      try {
+        const text = await resp.text();
+        data = text ? (JSON.parse(text) as AssistantResponse) : null;
+      } catch {
+        data = null;
+      }
+      if (!resp.ok || !data?.reply) {
+        setError(data?.error || t('Assistant request failed.', 'خطا در ارتباط با دستیار خرید.'));
         return;
       }
       setMessages((prev) => [
@@ -193,58 +200,77 @@ export function AiConcierge() {
                       </div>
                       {recProducts.length > 0 && (
                         <div className="space-y-2">
-                          {recProducts.map((p) => (
-                            <div
-                              key={p.id}
-                              className="flex items-center gap-3 p-2.5 border border-[#E3E3DF] bg-white"
-                            >
-                              <div className="w-14 shrink-0 border border-[#E3E3DF]">
-                                <ProductVisual
-                                  imageUrl={p.imageUrl}
-                                  plateKey={p.plateKey}
-                                  alt={locale === 'fa' ? p.titleFa : p.titleEn}
-                                  aspectClass="aspect-square"
-                                />
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className="text-xs font-medium text-[#111214] truncate">
-                                  {locale === 'fa' ? p.titleFa : p.titleEn}
-                                </p>
-                                <p className="text-xs font-mono-num text-[#55585E]">
-                                  {money(p.basePriceCents)}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                {p.variants[0] && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      addToCart({
-                                        productId: p.id,
-                                        variantId: p.variants[0].id,
-                                        sku: p.variants[0].sku,
-                                        quantity: 1,
-                                      })
-                                    }
-                                    className="px-2.5 py-1.5 text-[11px] bg-[#0A0B0D] text-white hover:bg-[#C8102E] transition-colors"
-                                  >
-                                    {t('Add', 'افزودن')}
-                                  </button>
-                                )}
+                          {recProducts.map((p) => {
+                            const inStockVariant =
+                              p.variants.find((v) => {
+                                const rec = inventoryBySku[v.sku];
+                                return (rec ? rec.availableStock : v.defaultStock) > 0;
+                              }) ?? null;
+                            const openProduct = () => {
+                              setConciergeOpen(false);
+                              navigate(`/product/${p.slug}`);
+                            };
+                            return (
+                              <div
+                                key={p.id}
+                                className="flex items-center gap-3 p-2.5 border border-[#E3E3DF] bg-white"
+                              >
                                 <button
                                   type="button"
-                                  aria-label={t('Open product', 'مشاهده')}
-                                  onClick={() => {
-                                    setConciergeOpen(false);
-                                    navigate(`/product/${p.slug}`);
-                                  }}
-                                  className="p-1.5 border border-[#E3E3DF] text-[#111214] hover:border-[#111214]"
+                                  onClick={openProduct}
+                                  className="w-14 shrink-0 border border-[#E3E3DF] hover:border-[#111214] transition-colors overflow-hidden"
+                                  aria-label={locale === 'fa' ? p.titleFa : p.titleEn}
                                 >
-                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                  <ProductVisual
+                                    imageUrl={p.imageUrl}
+                                    plateKey={p.plateKey}
+                                    alt={locale === 'fa' ? p.titleFa : p.titleEn}
+                                    aspectClass="aspect-square"
+                                  />
                                 </button>
+                                <div className="flex-1 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={openProduct}
+                                    className="text-xs font-medium text-[#111214] hover:text-[#C8102E] transition-colors truncate block max-w-full text-start"
+                                  >
+                                    {locale === 'fa' ? p.titleFa : p.titleEn}
+                                  </button>
+                                  <p className="text-xs font-mono-num text-[#55585E]">
+                                    {money(p.basePriceCents)}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  {p.variants[0] && (
+                                    <button
+                                      type="button"
+                                      disabled={!inStockVariant}
+                                      onClick={() => {
+                                        if (!inStockVariant) return;
+                                        addToCart({
+                                          productId: p.id,
+                                          variantId: inStockVariant.id,
+                                          sku: inStockVariant.sku,
+                                          quantity: 1,
+                                        });
+                                      }}
+                                      className="px-2.5 py-1.5 text-[11px] bg-[#0A0B0D] text-white hover:bg-[#C8102E] disabled:bg-[#C9CBC6] transition-colors"
+                                    >
+                                      {inStockVariant ? t('Add', 'افزودن') : t('Sold out', 'ناموجود')}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    aria-label={t('Open product', 'مشاهده')}
+                                    onClick={openProduct}
+                                    className="p-1.5 border border-[#E3E3DF] text-[#111214] hover:border-[#111214]"
+                                  >
+                                    <ArrowUpRight className="w-3.5 h-3.5 rtl:-scale-x-100" />
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </motion.div>

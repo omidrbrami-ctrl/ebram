@@ -39,12 +39,12 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null,
-): never {
-  const errInfo: FirestoreErrorInfo = {
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid ?? null,
@@ -61,19 +61,45 @@ export function handleFirestoreError(
     operationType,
     path,
   };
+}
+
+export function logFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+): FirestoreErrorInfo {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
   console.error('Firestore Error:', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+): never {
+  const errInfo = logFirestoreError(error, operationType, path);
   throw new Error(JSON.stringify(errInfo));
 }
 
-export function formatFriendlyFirestoreError(error: unknown): string {
+export function formatFriendlyFirestoreError(error: unknown, locale?: 'en' | 'fa'): string {
+  const isFa =
+    locale === 'fa' ||
+    (locale === undefined && typeof document !== 'undefined' && document.documentElement.lang === 'fa');
   const raw = error instanceof Error ? error.message : String(error);
   if (raw.includes('Quota exceeded')) {
-    return `Database daily free-tier quota exceeded. It resets at midnight Pacific. Upgrade options: https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIRESTORE_DATABASE_ID}/data?openUpgradeDialog=true`;
+    return isFa
+      ? 'سهمیه رایگان روزانه پایگاه داده به پایان رسیده است و نیمه‌شب به وقت اقیانوس آرام بازنشانی می‌شود.'
+      : `Database daily free-tier quota exceeded. It resets at midnight Pacific. Upgrade options: https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIRESTORE_DATABASE_ID}/data?openUpgradeDialog=true`;
   }
   if (raw.includes('Missing or insufficient permissions') || raw.includes('permission-denied')) {
-    return 'You do not have permission for this action. Please sign in with an authorized account.';
+    return isFa
+      ? 'شما مجوز انجام این عملیات را ندارید. لطفاً با حساب مجاز وارد شوید.'
+      : 'You do not have permission for this action. Please sign in with an authorized account.';
   }
-  return 'Unable to complete the database request. Please try again.';
+  return isFa
+    ? 'انجام درخواست در پایگاه داده ناموفق بود. لطفاً دوباره تلاش کنید.'
+    : 'Unable to complete the database request. Please try again.';
 }
 
 async function testConnection() {
