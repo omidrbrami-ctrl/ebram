@@ -869,8 +869,28 @@ async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // Provide a silent no-op HMR transport in preview mode so Vite opens zero unreachable WebSockets
+    // while keeping CSS/hot helpers and import.meta.hot.send() error-free
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const noopTransport = 'let wsTransport = { async connect() {}, async disconnect() {}, send() {} };';
+        const cleanCode = result.code.replace(
+          /let wsTransport = createWebSocketModuleRunnerTransport\(\{[\s\S]*?\}\);/,
+          noopTransport,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.type('application/javascript; charset=utf-8').send(cleanCode);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {
@@ -905,8 +925,16 @@ async function startServer() {
         etag: true,
         setHeaders: (res, filePath) => {
           const normalized = filePath.replace(/\\/g, '/');
-          if (normalized.endsWith('/index.html')) {
+          if (
+            normalized.endsWith('/index.html') ||
+            normalized.endsWith('/sw.js') ||
+            normalized.endsWith('/registerSW.js') ||
+            normalized.endsWith('/manifest.webmanifest')
+          ) {
             res.setHeader('Cache-Control', 'no-cache');
+            if (normalized.endsWith('/manifest.webmanifest')) {
+              res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            }
           } else if (normalized.includes('/assets/')) {
             if (normalized.includes('/src/assets/images/')) {
               appendVary(res, 'Accept');
@@ -1002,7 +1030,10 @@ async function startServer() {
         (req.method !== 'GET' && req.method !== 'HEAD') ||
         req.path.startsWith('/api/') ||
         req.path.startsWith('/assets/') ||
-        req.path.startsWith('/src/')
+        req.path.startsWith('/src/') ||
+        req.path === '/sw.js' ||
+        req.path === '/registerSW.js' ||
+        req.path === '/manifest.webmanifest'
       ) {
         next();
         return;

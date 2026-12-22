@@ -1,4 +1,5 @@
 import {createRoot} from 'react-dom/client';
+import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
@@ -16,5 +17,15 @@ window.addEventListener('vite:preloadError', (event) => {
     // Ignore restricted storage
   }
 });
+
+// Defer Service Worker registration until after initial load to keep LCP unobstructed
+const initPWA = () => {
+  registerSW({ immediate: true });
+};
+if (document.readyState === 'complete') {
+  initPWA();
+} else {
+  window.addEventListener('load', initPWA, { once: true });
+}
 
 createRoot(document.getElementById('root')!).render(<App />);

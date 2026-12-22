@@ -11,6 +11,7 @@ import {
   useEscapeKey,
 } from './MotionPrimitives';
 import { toWebpSrcSet, toWebpUrl } from './ProductVisual';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 const AiConcierge = lazy(() => import('./AiConcierge').then((m) => ({ default: m.AiConcierge })));
 const CartDrawer = lazy(() => import('./CartDrawer').then((m) => ({ default: m.CartDrawer })));
@@ -163,7 +164,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </button>
             )}
           </div>
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <PWAInstallButton variant="topbar" />
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -412,6 +414,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     <MessageSquare className="w-4 h-4 text-[#F0566F]" />
                     <span>{t('Styling concierge', 'دستیار هوشمند خرید')}</span>
                   </button>
+                  <PWAInstallButton variant="drawer" onTriggered={() => setMobileMenuOpen(false)} />
                 </div>
               </div>
               <div className="space-y-4 pt-4 border-t border-white/10">
@@ -503,6 +506,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   >
                     {t('Search', 'جستجو')}
                   </button>
+                  <PWAInstallButton variant="footer" />
                 </div>
               </div>
 
@@ -678,6 +682,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         ))}
       </div>
+      {/* Global offline indicator */}
+      <OfflineIndicator />
     </div>
   );
 }
